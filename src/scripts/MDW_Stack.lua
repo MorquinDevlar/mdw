@@ -63,6 +63,11 @@ function mdw.refreshStackTabBar(stack)
   local charWidth = mdw.charWidthEstimate(cfg.tabFontSize)
   local barW = stack.tabBar:get_width()
   local tabs = stack.tabObjects
+  -- The tabs sit lower in the bar and are shorter by the inset, so a strip of
+  -- the bar's own colour shows above their rounded tops. The bar keeps its
+  -- height: content and drop-overlay layout read tabBarHeight unchanged.
+  local inset = math.max(0, math.min(cfg.groupTabTopInset or 0, cfg.tabBarHeight - 1))
+  local tabH = cfg.tabBarHeight - inset
 
   local textW, chrome = {}, {}
   local sumFull, sumTight, sumChrome = 0, 0, 0
@@ -111,8 +116,8 @@ function mdw.refreshStackTabBar(stack)
       label = label:sub(1, maxChars - 2) .. ".."
     end
 
-    tabObj.button:move(x, 0)
-    tabObj.button:resize(btn, cfg.tabBarHeight)
+    tabObj.button:move(x, inset)
+    tabObj.button:resize(btn, tabH)
     if isActive then
       mdw.applyTabActiveStyle(tabObj, "group", label)
       activeRight = x + btn
@@ -125,8 +130,8 @@ function mdw.refreshStackTabBar(stack)
   -- Park the close (x) in the active tab's reserved right zone, above the button.
   if stack.tabClose then
     if activeRight and closeW > 0 then
-      stack.tabClose:move(activeRight - closeW, 0)
-      stack.tabClose:resize(closeW, cfg.tabBarHeight)
+      stack.tabClose:move(activeRight - closeW, inset)
+      stack.tabClose:resize(closeW, tabH)
       -- Re-assert the stylesheet immediately before echoing. This label is
       -- click-through, and across a package remove/reinstall its stylesheet can
       -- come back nil; decho on a label invokes Mudlet's getLabelFormat, which

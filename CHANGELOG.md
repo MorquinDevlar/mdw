@@ -10,6 +10,12 @@ verbatim as the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- Group tabs no longer touch the widget docked above them: they sit
+  `groupTabTopInset` (new, default 3 px) lower in the tab bar and are that
+  much shorter, so a strip of the bar shows above them. The bar's height and
+  every widget's content area are unchanged; `0` restores the old look.
+
 ## 0.10.0 - 2026-12-07
 
 ### Added

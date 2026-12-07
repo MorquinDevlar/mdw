@@ -1127,6 +1127,21 @@ local sum220, cut220 = barState(220)
 check(sum220 <= 220 and not cut220, "overflow squeezes chrome first - labels stay complete")
 local sum150, cut150 = barState(150)
 check(sum150 <= 150 and cut150, "only a genuinely too-small bar truncates text")
+-- Group tabs sit groupTabTopInset below the bar's top and are that much
+-- shorter, so the bar shows above their rounded tops; the bar keeps its height.
+do
+  local cfg = mdw.config
+  local inset = cfg.groupTabTopInset
+  check(inset and inset > 0, "groupTabTopInset defaults to a visible gap")
+  local tabTopOk = true
+  for _, t in ipairs(midGroup.tabObjects) do
+    if t.button._y ~= inset or t.button._h ~= cfg.tabBarHeight - inset then tabTopOk = false end
+  end
+  check(tabTopOk, "group tabs start groupTabTopInset into the bar, shortened to fit")
+  check(midGroup.tabClose._y == inset and midGroup.tabClose._h == cfg.tabBarHeight - inset,
+    "the close (x) lines up with the inset active tab")
+  check(midGroup.tabBar:get_height() == cfg.tabBarHeight, "the bar itself keeps tabBarHeight")
+end
 midA:destroy()
 midB:destroy()
 midC:destroy()

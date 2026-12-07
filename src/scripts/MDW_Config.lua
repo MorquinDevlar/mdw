@@ -231,6 +231,7 @@ mdw.config = {
   tabPadding = 5, -- Horizontal padding inside tab buttons
   tabGap = 4, -- Gap between group (Stack) tabs so they read as separate tabs
   tabCloseWidth = 16, -- Reserved width for the close (x) shown on the active group tab
+  groupTabTopInset = 3, -- Strip of group tab bar left above the tabs, so they don't touch what is docked above
 
   -- Layout: Menus
   menuItemHeight = 28,     -- Height of dropdown menu items
