@@ -68,6 +68,12 @@ read_globals = {
   -- mdw.swapPackage checks the package list rather than trusting the calls
   -- above (Mudlet 4.12+, hence the guard at the call site).
   "getPackages",
+  -- Console scrollbar styling (styleConsoleScrollBars), guarded on existence.
+  "setProfileStyleSheet",
+  -- The input bar places Mudlet's main input line (Mudlet/Mudlet#13227);
+  -- read guarded through mdw.inputBarSupported, for every Mudlet without it.
+  "setMainCommandLineGeometry",
+  "resetMainCommandLineGeometry",
   io = { fields = { "exists" } },
   table = { fields = { "save", "load" } },
 }

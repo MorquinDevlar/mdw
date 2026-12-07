@@ -10,6 +10,23 @@ verbatim as the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- Input bar: `mdw.gameConfig.useInputBar = true` moves Mudlet's own input
+  line into a strip under the prompt bar, between the docks. It is inert on
+  a Mudlet without `setMainCommandLineGeometry`. Look and size through the
+  `inputBar*` keys; `inputBarMaxRows` lets the field grow.
+- `mdw.setInputBarVisible(on)`, `mdw.isInputBarVisible()` and
+  `mdw.inputBarSupported()`, an Input Bar row in the Sidebars menu, and the
+  bar in `mdw.describeLayout()`.
+- `promptBarMenuGlyph`, `promptBarMatchesMain` and `promptBarPaddingX` for
+  the prompt bar's button glyph, background and horizontal inset.
+- `styleConsoleScrollBars` (opt-in): thin rounded scrollbars on the main
+  and widget consoles.
+
+### Fixed
+- Hiding or showing the prompt bar re-seats the bottom chrome bars stacked
+  on it, not only the floats anchored to that edge.
+
 ## 0.9.6 - 2026-09-24
 
 ### Fixed

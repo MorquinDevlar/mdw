@@ -14,6 +14,7 @@ MDW gives your [Mudlet](https://www.mudlet.org/) profile a custom sidebar UI. Cr
 - **Grouped Widgets**: Combine separate widgets into one tabbed group by dropping a tab onto another widget's tab bar
 - **Embedded Mapper**: Embed the Mudlet mapper in any widget
 - **Prompt Bar**: Display your MUD prompt with colors at the bottom of the screen
+- **Input Bar**: Opt-in for game packages - Mudlet's own input line, moved out of its footer row into a strip under the prompt bar (needs a Mudlet that can place its input line)
 - **Themes**: Choose from multiple color themes (gold, fantasy, emerald, sapphire, ruby, slate, violet, copper) with live preview
 - **Header Menus**: Dropdown menus for sidebars, widgets, font size, and themes, plus a gear menu to rebuild the UI or cleanly uninstall
 - **Layout Persistence**: Widget positions, sizes, dock state, and visibility saved automatically
@@ -41,6 +42,8 @@ MDW gives your [Mudlet](https://www.mudlet.org/) profile a custom sidebar UI. Cr
 |                |                        |                  |
 |                +------------------------+                  |
 |                |      Prompt Bar        |                  |
+|                +------------------------+                  |
+|                |  Input Bar (opt-in)    |                  |
 +----------------+------------------------+------------------+
 ```
 
@@ -48,6 +51,7 @@ MDW gives your [Mudlet](https://www.mudlet.org/) profile a custom sidebar UI. Cr
 - **Left and right docks** hold widgets stacked vertically or side-by-side; drag dock edges to resize
 - **Main display** is the standard Mudlet output area
 - **Prompt bar** sits between the docks at the bottom, showing your MUD prompt with colors
+- **Input bar**, when a game package asks for it, is the bottom-most strip between the docks: Mudlet's own input line, placed under the prompt bar instead of across the window's footer row
 
 ## Installation
 
@@ -160,6 +164,7 @@ mdw.gameConfig.promptPattern = "^%[%d+hp"      -- multi-line prompt matcher
 mdw.gameConfig.theme = "emerald"               -- default theme for new installs
 mdw.gameConfig.fontFamily = "Fira Code Willowdale" -- the game ships the .ttf under its OWN family name (see below)
 mdw.gameConfig.applyMainFont = true            -- also render the main console in it (opt-in; restored on uninstall)
+mdw.gameConfig.useInputBar = true              -- move Mudlet's input line into the input bar (see Chrome Bars)
 ```
 
 A package that bundles a font should give it a family name of its own rather
@@ -734,6 +739,76 @@ is not optional politeness: Mudlet's `setBorder*` is global state that MDW
 re-applies on every reconnect, so border space reserved behind its back
 would be clobbered.
 
+#### The Input Bar
+
+One strip MDW draws itself, when a game asks: the **input bar**, which moves
+Mudlet's own main input line out of the footer row that spans the window and
+into a strip at the bottom of the main display - between the docks, under the
+prompt bar, the way a web client puts its input field under the game text.
+It is the real line, so history, tab completion, key bindings and the password
+box all come along. Seed it like any other config default:
+
+```lua
+mdw.gameConfig.useInputBar = true
+-- Optional look; unset colours follow the theme (mainBackground for the
+-- strip, menuBackground for the field, widgetForeground for its text).
+mdw.gameConfig.inputBarBackgroundRGB = { 17, 16, 16 }
+mdw.gameConfig.inputBarFieldBackgroundRGB = { 51, 51, 51 }
+mdw.gameConfig.inputBarFieldForegroundRGB = { 255, 255, 255 }
+mdw.gameConfig.inputBarFieldRadius = 5    -- px (default 4)
+mdw.gameConfig.inputBarFieldPadding = 10  -- px inside the field, every side (default 6)
+mdw.gameConfig.inputBarFieldPaddingY = 4  -- top and bottom only, when they differ (default: as above)
+mdw.gameConfig.inputBarMaxRows = 5        -- rows the field grows to, pushing the prompt bar up (default 1; Mudlet caps at 10)
+mdw.gameConfig.inputBarPaddingTop = 4     -- the strip around the field (defaults 4/10/6/10)
+mdw.gameConfig.inputBarPaddingRight = 10
+mdw.gameConfig.inputBarPaddingBottom = 6
+mdw.gameConfig.inputBarPaddingLeft = 10
+```
+
+- **It needs a Mudlet that can place its input line**
+  (`setMainCommandLineGeometry` and `Geyser.MainCommandLine`). On any other
+  the bar is inert: nothing is built, no border counts it, and the Sidebars
+  menu does not offer it. `mdw.inputBarSupported()` says which you have.
+- **The player turns it on and off** from the Sidebars menu's **Input Bar**
+  row (persisted in the layout like the prompt bar's). From a script:
+  `mdw.setInputBarVisible(on)` returns `ok, code` - `"ok"`, `"already"`,
+  `"unsupported"` (this Mudlet cannot place the line) or `"disabled"` (no
+  game asked for the bar, or the UI was built before one did -
+  `mdw.rebuild()` brings it in) - and `mdw.isInputBarVisible()` reads it.
+- **One row, until it needs more.** The field starts one row of the main
+  console's font tall, plus its padding. Text that wraps or a Shift+Return
+  grows it up to `inputBarMaxRows` rows (default 1), pushing the prompt bar
+  up; past that it scrolls inside the field. MDW re-measures when the main
+  console's font or size changes, whoever changed it.
+- **The footer row goes with it.** While the line is placed, Mudlet hides
+  the footer row: its replay, logging, emergency-stop and time-stamp buttons
+  stay reachable from Mudlet's Toolbox and Options menus, but its search
+  field and latency readout have no other place. When the player sends the
+  line home with Mudlet's Compact input line toggle, MDW follows: the strip
+  goes, its height returns to the main display, and the bar is recorded as
+  off until they turn it on again.
+- The field's look is a style sheet on the main input line, which is the
+  footer row's line too: MDW clears it when the bar is hidden or torn down,
+  so a script's own `setCmdLineStyleSheet("main", ...)` does not survive the
+  bar being switched off.
+
+#### Prompt Bar and Scrollbar Look
+
+Opt-in seeds for a game that wants the terminal look of a web client:
+
+```lua
+mdw.gameConfig.promptBarMenuGlyph = "\226\152\176" -- the settings button's glyph (default U+22EE vertical ellipsis)
+mdw.gameConfig.promptBarMatchesMain = true         -- paint the prompt bar in mainBackground, with no resting line over it
+mdw.gameConfig.promptBarPaddingX = 10              -- one horizontal inset for prompt text, gauges and button (lines up with an input bar's field)
+mdw.gameConfig.styleConsoleScrollBars = true       -- thin rounded scrollbar handles on the main and widget consoles
+mdw.gameConfig.consoleScrollBarHandleRGB = { 58, 53, 48 }
+mdw.gameConfig.consoleScrollBarHandleHoverRGB = { 90, 82, 74 }
+```
+
+`styleConsoleScrollBars` goes through `setProfileStyleSheet`, which REPLACES
+any profile style sheet the player set - Mudlet has no getter to merge with.
+MDW hands the sheet back empty when the UI is torn down.
+
 ### Version Exposure
 
 Expose your package's version as a plain field assigned at script-load
@@ -907,12 +982,13 @@ echoing anything themselves, so your package owns every word the player sees.
 | `mdw.groupWidget(name, targetName)` | Add it to another widget's group as a tab, fronted |
 | `mdw.ungroupWidget(name)` | Pull it out into its own group, directly below the old one |
 | `mdw.setSidebarVisible(side, on)` / `mdw.setPromptBarVisible(on)` | Chrome visibility by value |
+| `mdw.setInputBarVisible(on)` / `mdw.isInputBarVisible()` | The input bar by value (see [The Input Bar](#the-input-bar)); `"unsupported"` on a Mudlet that cannot place its input line, `"disabled"` when the UI was built without the bar (no game asked for it, or not yet) |
 | `mdw.setDockWidth(side, px)` / `mdw.setWidgetHeight(name, px)` | Sizes by value (clamped like the drags; returns the applied size) |
 | `mdw.setMainFontSize`, `setMenuFontSize`, `setWidgetHeaderFontSize`, `setPromptFontSize`, `setWidgetFontSize(name, size)` | Absolute font sizes; each returns the applied size. `mdw.getFontSizes()` reports them all |
 | `mdw.setFontFamily(name)` / `mdw.getFontFamily()` | The font family every MDW surface renders in, validated against the fonts Mudlet has loaded - an unknown name is refused with `"invalid"` (detail = the name) instead of applied. Persisted in the layout. `mdw.getFontFamily()` returns `preferred, effective` (they differ only while a preferred font is not installed) |
 | `mdw.scrollWidget(name, action, lines)` | `"up"`/`"down"` by `lines` (default 10), `"top"`, `"bottom"`. Needs Mudlet 4.17+, else `"unsupported"` |
 | `mdw.widgetText(name)` | The widget's current text as plain lines, for reading it aloud or echoing it elsewhere |
-| `mdw.describeLayout()` | The whole layout as plain data: sidebars, prompt bar, theme, fonts, both docks' rows and occupants, floating groups, and hidden widgets with a reason (`closed`, `group_hidden`, `sidebar_hidden`) |
+| `mdw.describeLayout()` | The whole layout as plain data: sidebars, prompt bar, input bar (`available`, `visible`, `height`), theme, fonts, both docks' rows and occupants, floating groups, and hidden widgets with a reason (`closed`, `group_hidden`, `sidebar_hidden`) |
 | `mdw.addMenuItem(spec)` / `mdw.removeMenuItem(id)` | Rows your package contributes to the gear dropdown (`"ok"`, `"replaced"`, `"unknown_item"`, `"invalid"`). `mdw.menuItems()` lists them as `{ id, label, checked, owner }`, getters resolved |
 | `mdw.addHeaderMenu(spec)` / `mdw.removeHeaderMenu(id)` | A dropdown of your own in the header bar (`"ok"`, `"replaced"`, `"unknown_menu"`, `"invalid"`). `mdw.headerMenus()` lists them as `{ id, title, owner }` |
 | `mdw.resetLayout(opts)` | Delete the saved layout, restore `mdw.layoutDefaults`, and rebuild. `opts.keepGameSettings` (default true) preserves `mdw.gameSettings` |

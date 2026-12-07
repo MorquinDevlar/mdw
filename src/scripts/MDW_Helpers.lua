@@ -196,6 +196,15 @@ function mdw.buildStyles()
       QLabel:hover { background-color: %s; border-%s: %dpx solid %s; }
     ]], bg, line.side, line.px, cssSplitter, bg, line.side, line.px, cssSplitterHover)
   end
+  -- A prompt bar on the main console's own background (promptBarMatchesMain)
+  -- floats in the terminal, as the web client's does: no resting line over
+  -- it. The handle still lights up under the pointer, so it stays findable.
+  if cfg.promptBarMatchesMain then
+    mdw.styles.promptSplitter = string.format([[
+      QLabel { background-color: %s; border: none; }
+      QLabel:hover { background-color: %s; border-bottom: %dpx solid %s; }
+    ]], cssMainBg, cssMainBg, cfg.separatorHeight, cssSplitterHover)
+  end
 
   local titlePadLeft = cfg.titleButtonPadding + cfg.titleButtonSize + (cfg.titleButtonGap or 4)
   local titlePadRight = cfg.closeButtonPadding + cfg.titleButtonSize
@@ -212,6 +221,12 @@ function mdw.buildStyles()
   mdw.styles.contentBackground = string.format([[
     background-color: %s;
   ]], cssWidget)
+  -- The prompt bar's own background: a widget's, or the main console's when
+  -- the game asks for a bar that floats in the terminal (promptBarMatchesMain).
+  mdw.styles.promptBarBackground = cfg.promptBarMatchesMain
+    and string.format([[
+    background-color: %s;
+  ]], cssMainBg) or mdw.styles.contentBackground
 
   mdw.styles.widgetContent = string.format([[
     background-color: %s;
@@ -430,6 +445,48 @@ function mdw.buildStyles()
   ]], mdw.rgbToCss(c.controlBackground), family, cfg.layoutMenuBtnFontSize,
     mdw.rgbToCss(c.controlBorder), mdw.rgbToCss(c.controlHover))
 
+  -- Input bar (mdw.createInputBar): the strip is a plain label, the field is
+  -- Mudlet's own main input line. The field style carries NO font and NO
+  -- margin: the line already follows the main console's font (TConsole hands
+  -- it on with every setFont), and a margin on it is what broke the footer
+  -- row's layout and dropped its palette colours - the strip's padding is
+  -- geometry instead. Its padding counts as frame in the line's own height
+  -- arithmetic, which mdw.measureInputField matches.
+  -- The field's colour and rounded corners are a LABEL behind the line
+  -- (inputFieldBox), and the line itself is transparent: TCommandLine fills
+  -- its whole rectangle with its Base colour (setAutoFillBackground), so a
+  -- border-radius on the line itself draws square corners.
+  mdw.styles.inputBar = string.format([[
+    background-color: %s;
+  ]], mdw.rgbToCss(cfg.inputBarBackgroundRGB or c.mainBackground))
+  -- Console scrollbars (styleConsoleScrollBars), for setProfileStyleSheet.
+  -- `TMainConsole QScrollBar` reaches the main console and the widget
+  -- consoles inside it, and nothing else the profile sheet is also set on
+  -- (the editor, the mapper, user windows). The bar keeps Mudlet's fixed
+  -- 15px; the handle is a pill inside it, as in the web client's panels.
+  mdw.styles.consoleScrollBars = string.format([[
+    TMainConsole QScrollBar:vertical { background: %s; border: none; margin: 0; }
+    TMainConsole QScrollBar:horizontal { background: %s; border: none; margin: 0; }
+    TMainConsole QScrollBar::handle:vertical {
+      background: %s; border-radius: 3px; margin: 2px 4px; min-height: 24px; }
+    TMainConsole QScrollBar::handle:horizontal {
+      background: %s; border-radius: 3px; margin: 4px 2px; min-width: 24px; }
+    TMainConsole QScrollBar::handle:hover { background: %s; }
+    TMainConsole QScrollBar::add-line, TMainConsole QScrollBar::sub-line {
+      width: 0; height: 0; border: none; background: none; }
+    TMainConsole QScrollBar::add-page, TMainConsole QScrollBar::sub-page { background: none; }
+  ]], mdw.rgbToCss(c.mainBackground), mdw.rgbToCss(c.mainBackground),
+    mdw.rgbToCss(cfg.consoleScrollBarHandleRGB or { 58, 53, 48 }),
+    mdw.rgbToCss(cfg.consoleScrollBarHandleRGB or { 58, 53, 48 }),
+    mdw.rgbToCss(cfg.consoleScrollBarHandleHoverRGB or { 90, 82, 74 }))
+  mdw.styles.inputFieldBox = string.format([[
+    background-color: %s;
+    border-radius: %dpx;
+  ]], mdw.rgbToCss(cfg.inputBarFieldBackgroundRGB or c.menuBackground), cfg.inputBarFieldRadius or 0)
+  mdw.styles.inputField = string.format(
+    "QPlainTextEdit { background-color: transparent; color: %s; border: none; padding: %dpx %dpx; }",
+    mdw.rgbToCss(cfg.inputBarFieldForegroundRGB or c.widgetForeground),
+    cfg.inputBarFieldPaddingY or cfg.inputBarFieldPadding or 0, cfg.inputBarFieldPadding or 0)
 end
 
 ---------------------------------------------------------------------------
@@ -648,7 +705,10 @@ function mdw.applyBorders()
   -- header, bottom bars stack above the prompt bar (see mdw.createBar).
   local barsTop = mdw.barsHeight and mdw.barsHeight("top") or 0
   local barsBottom = mdw.barsHeight and mdw.barsHeight("bottom") or 0
-  local bottomHeight = (mdw.visibility.promptBar and cfg.promptBarHeight or 0) + barsBottom
+  -- The input bar is the bottom-most strip, under the prompt bar (see
+  -- mdw.createInputBar); 0 while it is hidden, off, or unsupported.
+  local inputBar = mdw.inputBarHeight and mdw.inputBarHeight() or 0
+  local bottomHeight = (mdw.visibility.promptBar and cfg.promptBarHeight or 0) + barsBottom + inputBar
 
   setBorderLeft(leftWidth > 0 and leftWidth + cfg.dockGap or 0)
   setBorderRight(rightWidth > 0 and rightWidth + cfg.dockGap or 0)
@@ -830,6 +890,13 @@ function mdw.applyZOrder()
     safeRaise(gauge.text)
   end
   if mdw.promptBarMenuBtn then safeRaise(mdw.promptBarMenuBtn) end
+  -- Input bar: the strip, then the line itself. The line is a Qt widget of
+  -- Mudlet's, not a label, so raising it means placing it again at the same
+  -- geometry (Mudlet only raises it then); the menus below still go over it.
+  if mdw.inputBarContainer then safeRaise(mdw.inputBarContainer) end
+  if mdw.inputBarBg then safeRaise(mdw.inputBarBg) end
+  if mdw.inputBarField then safeRaise(mdw.inputBarField) end
+  if mdw.raiseInputLine then mdw.raiseInputLine() end
   -- The separator last, so its grab strip stays above the prompt bar's own
   -- chrome. It stops at the sidebars (see createPromptBar), so this never
   -- puts it over a dock.
@@ -1487,6 +1554,28 @@ end
 -- Lightweight alternative to teardown+setup - updates in place.
 -- During preview (mdw._themePreviewActive), splitters show their accent
 -- color so the user can see the theme's highlight at a glance.
+--- Put the console scrollbar sheet on the profile (styleConsoleScrollBars),
+-- or take it off again when the option is off and MDW was the one that set
+-- it. Never touches a sheet MDW did not set.
+function mdw.applyConsoleScrollBars()
+  if type(setProfileStyleSheet) ~= "function" then return end
+  if mdw.config.styleConsoleScrollBars and mdw.styles.consoleScrollBars then
+    setProfileStyleSheet(mdw.styles.consoleScrollBars)
+    mdw._profileSheetSet = true
+  elseif mdw._profileSheetSet then
+    mdw.clearConsoleScrollBars()
+  end
+end
+
+--- Hand the profile's style sheet back (teardown, uninstall): empty, which is
+-- what it was before MDW set it - a player sheet would have been replaced.
+function mdw.clearConsoleScrollBars()
+  if mdw._profileSheetSet and type(setProfileStyleSheet) == "function" then
+    setProfileStyleSheet("")
+  end
+  mdw._profileSheetSet = nil
+end
+
 function mdw.applyThemeStyles()
   local cfg = mdw.config
   local preview = mdw._themePreviewActive
@@ -1537,8 +1626,24 @@ function mdw.applyThemeStyles()
   -- Prompt separator and background
   if mdw.promptSeparator then mdw.promptSeparator:setStyleSheet(promptSplitterStyle) end
   if mdw.promptBarBg then
-    mdw.promptBarBg:setStyleSheet(mdw.styles.contentBackground)
+    mdw.promptBarBg:setStyleSheet(mdw.styles.promptBarBackground or mdw.styles.contentBackground)
   end
+  -- The prompt console paints its own background; on the main console's
+  -- background it follows a theme's mainBackground with the rest of the bar.
+  if mdw.promptBar and mdw.config.promptBarMatchesMain then
+    local rgb = mdw.promptBarBackgroundRGB()
+    mdw.promptBar:setColor(rgb[1], rgb[2], rgb[3], 255)
+    setBgColor("MDW_PromptBar", rgb[1], rgb[2], rgb[3])
+  end
+
+  -- Input bar: the strip always; the line only while MDW holds it, because
+  -- the style sheet is the main input line's wherever it is, the footer row
+  -- included, and there it belongs to the player.
+  if mdw.inputBarBg then mdw.inputBarBg:setStyleSheet(mdw.styles.inputBar) end
+  if mdw.inputBarField then mdw.inputBarField:setStyleSheet(mdw.styles.inputFieldBox) end
+  if mdw.styleInputLine then mdw.styleInputLine() end
+  -- Console scrollbars follow mainBackground with the rest of the theme.
+  if mdw.applyConsoleScrollBars then mdw.applyConsoleScrollBars() end
 
   -- Chrome bars: re-theme the default background; a bar with custom css
   -- opted out of theming and keeps its own look.

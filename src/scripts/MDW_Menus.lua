@@ -342,7 +342,13 @@ function mdw.createSidebarsDropdown()
   local menuWidth = cfg.menuWidth
   local menuX = cfg.menuPaddingLeft
   local menuY = cfg.headerHeight - cfg.menuOverlap -- Overlap top border with header button's bottom border
-  local items = cfg.sidebarsMenuItems
+  -- The Input Bar row only where the bar can exist: a game that did not ask
+  -- for it, or a Mudlet that cannot place the line, would offer a switch
+  -- that does nothing.
+  local items = {}
+  for _, item in ipairs(cfg.sidebarsMenuItems) do
+    if item.name ~= "inputBar" or mdw.inputBarAvailable() then items[#items + 1] = item end
+  end
   local menuHeight = #items * cfg.menuItemHeight + cfg.menuPadding * 2
 
   mdw.sidebarsMenuBg = mdw.trackElement(Geyser.Label:new({
@@ -403,6 +409,8 @@ function mdw.toggleSidebarsItem(itemName)
     mdw.toggleRightSidebar()
   elseif itemName == "promptBar" then
     mdw.togglePromptBar()
+  elseif itemName == "inputBar" then
+    mdw.toggleInputBar()
   end
 end
 
@@ -1893,6 +1901,8 @@ function mdw.setMainFontSize(size)
   cfg.mainFontSize = newSize
 
   setFontSize(newSize)
+  -- The input bar's field is one row of this font (see mdw.applyMainFont).
+  if mdw.refreshInputBar then mdw.refreshInputBar() end
 
   mdw.saveLayout()
   return newSize

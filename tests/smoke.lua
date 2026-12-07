@@ -52,14 +52,24 @@ function Element:get_width() return self._w end
 function Element:get_height() return self._h end
 -- Counted: the row layout skips a placement that changes nothing, and the
 -- only way to see a skip is that Geyser was never reached.
+-- A Geyser container repositions its children when it moves or resizes;
+-- only the placed main input line (below) acts on that, so only it has a
+-- reposition to call.
+function Element:repositionChildren()
+  for _, v in pairs(self.windowList) do
+    if v.reposition then v:reposition() end
+  end
+end
 function Element:move(x, y)
   self._moves = (self._moves or 0) + 1
   if x then self._x = x end
   if y then self._y = y end
+  self:repositionChildren()
 end
 function Element:resize(w, h)
   if w then self._w = resolveDim(w, WIN_W) end
   if h then self._h = resolveDim(h, WIN_H) end
+  self:repositionChildren()
 end
 -- Real Geyser semantics: hide cascades hide(true) to children; show respects
 -- a hidden parent (even an explicit show cannot reveal a child while its
@@ -193,6 +203,138 @@ function Geyser.Gauge:new(props, container)
   return g
 end
 
+-- Placed main input line (Mudlet/Mudlet#13227) ------------------------------
+-- Absent until a test installs it with H.enablePlacedLine(): a Mudlet without
+-- it is the case the input bar must stay inert in. Modelled on that build:
+-- setMainCommandLineGeometry refuses a line under 50x10 or a maxHeight under
+-- the height, the same geometry again is a raise with no event, and
+-- sysMainCommandLineMoved is raised INSIDE the call, ahead of the window
+-- resize the footer row's hiding or return causes. H.line is what Mudlet
+-- holds: where the line is, the style sheet on it, and the counts.
+H.line = { placed = false, geom = nil, style = "", places = 0, raises = 0, resets = 0 }
+do -- a block of its own: the suite's main chunk is at Lua 5.1's 200-local cap
+local function stubSetLineGeometry(...)
+  local args = { ... }
+  if type(args[1]) == "string" then table.remove(args, 1) end
+  local x, y, w, h, maxH = args[1], args[2], args[3], args[4], args[5]
+  if w < 50 or h < 10 or (maxH and maxH < h) then return nil, "refused" end
+  local g = H.line.geom
+  if H.line.placed and g.x == x and g.y == y and g.w == w and g.h == h and g.maxH == maxH then
+    H.line.raises = H.line.raises + 1
+    return true
+  end
+  local fromFooter = not H.line.placed
+  H.line.placed = true
+  H.line.geom = { x = x, y = y, w = w, h = h, maxH = maxH }
+  H.line.places = H.line.places + 1
+  raiseEvent("sysMainCommandLineMoved", "placed")
+  if fromFooter then raiseEvent("sysWindowResizeEvent") end
+  return true
+end
+local function stubResetLineGeometry()
+  H.line.resets = H.line.resets + 1
+  if H.line.placed then
+    H.line.placed, H.line.geom = false, nil
+    raiseEvent("sysMainCommandLineMoved", "footer")
+    raiseEvent("sysWindowResizeEvent")
+  end
+  return true
+end
+
+-- Geyser.MainCommandLine as that build has it (GeyserMainCommandLine.lua):
+-- one owner of the one line, a `placed` flag its own handler clears when
+-- anything else moves the line, show places and hide releases - and only the
+-- owner releases.
+local lineOwner, lineOwnCall
+local function mclPlace(self)
+  local c = self.container
+  local x = (c and c:get_x() or 0) + self._x
+  local y = (c and c:get_y() or 0) + self._y
+  local outer = lineOwnCall
+  lineOwnCall = self
+  local ok = setMainCommandLineGeometry(x, y, self._w, self._h,
+    self.maxHeight and math.max(self._h, self.maxHeight) or nil)
+  lineOwnCall = outer
+  if ok then
+    if lineOwner and lineOwner ~= self then lineOwner.placed = false end
+    lineOwner = self
+  end
+end
+local function mclRelease(self)
+  self.placed = false
+  if lineOwner ~= self then return end
+  lineOwner = nil
+  local outer = lineOwnCall
+  lineOwnCall = self
+  resetMainCommandLineGeometry()
+  lineOwnCall = outer
+end
+local MainCommandLineStub = {}
+function MainCommandLineStub:new(props, container)
+  local el = newElement(props, container)
+  H.labels[props.name] = nil -- not a label
+  el.maxHeight = props.maxHeight
+  el.placed = false
+  el._handler = "MCL_" .. tostring(props.name)
+  registerNamedEventHandler("Geyser", el._handler, "sysMainCommandLineMoved", function()
+    if lineOwnCall ~= el then
+      el.placed = false
+      if lineOwner == el then lineOwner = nil end
+    end
+  end)
+  function el.show(line, auto)
+    if Element.show(line, auto) == false then return false end
+    if not (line.hidden or line.auto_hidden) then
+      line.placed = true
+      mclPlace(line)
+    end
+  end
+  function el.hide(line, auto)
+    if not (line.hidden or line.auto_hidden) then mclRelease(line) end
+    Element.hide(line, auto)
+  end
+  function el.reposition(line)
+    if line.placed and not (line.hidden or line.auto_hidden) then mclPlace(line) end
+  end
+  function el.move(line, x, y)
+    Element.move(line, x, y)
+    line:reposition()
+  end
+  function el.resize(line, w, h)
+    Element.resize(line, w, h)
+    line:reposition()
+  end
+  function el.setMaxHeight(line, px)
+    line.maxHeight = px
+    line:reposition()
+  end
+  function el.setStyleSheet(line, css)
+    css = css or line.stylesheet
+    setCmdLineStyleSheet("main", css)
+    line.stylesheet = css
+  end
+  function el.delete(line)
+    deleteNamedEventHandler("Geyser", line._handler)
+    mclRelease(line)
+    Element.delete(line)
+  end
+  if props.hidden then
+    el.hidden, el._shown = true, false
+  else
+    el.placed = true
+    mclPlace(el)
+  end
+  return el
+end
+
+function H.enablePlacedLine(on)
+  setMainCommandLineGeometry = on and stubSetLineGeometry or nil
+  resetMainCommandLineGeometry = on and stubResetLineGeometry or nil
+  setCmdLineStyleSheet = on and function(_, css) H.line.style = css end or nil
+  Geyser.MainCommandLine = on and MainCommandLineStub or nil
+end
+end
+
 -- Global Mudlet API ---------------------------------------------------------
 mudlet = { cursor = { Arrow = 0, OpenHand = 1, ClosedHand = 2, PointingHand = 3,
   ResizeHorizontal = 4, ResizeVertical = 5 } }
@@ -200,8 +342,11 @@ function getMainWindowSize() return WIN_W, WIN_H end
 function getMousePosition() return 444, 333 end
 function getMudletHomeDir() return HOME end
 function calcFontSize(size) return size * 0.6, size * 1.2 end
-function getFontSize() return 11 end
-function setFontSize() end
+-- The main console's size as Mudlet holds it: MDW sets it at setup and from
+-- the font menu, and the input bar's field is measured in it.
+H.mainFontSize = 11
+function getFontSize() return H.mainFontSize end
+function setFontSize(size) H.mainFontSize = size end
 -- Loaded fonts are mutable: a package install/uninstall changes what Qt has,
 -- which is what the family re-validation reacts to.
 H.fonts = { ["Fira Code"] = true, ["Bitstream Vera Sans Mono"] = true }
@@ -213,6 +358,9 @@ function setFont(win, name)
   return true
 end
 function getFont(win) return H.windowFont[win or "main"] end
+-- setProfileStyleSheet: what the profile's sheet holds now, and how often set.
+H.profileSheet, H.profileSheetSets = "", 0
+function setProfileStyleSheet(css) H.profileSheet = css; H.profileSheetSets = H.profileSheetSets + 1; return true end
 H.borders = { top = 0, bottom = 0, left = 0, right = 0 }
 function setBorderLeft(v) H.borders.left = v end
 function setBorderRight(v) H.borders.right = v end
@@ -393,6 +541,9 @@ mdw.gameConfig = mdw.gameConfig or {}
 mdw.gameConfig.promptLineCount = 3
 mdw.gameConfig.theme = "emerald"
 mdw.gameConfig.uiName = "WillowdaleUI"
+-- Asked for from the start, though this Mudlet cannot place its input line
+-- until section 10n installs the API: the bar must be inert until then.
+mdw.gameConfig.useInputBar = true
 -- Cleanup contract seeds: a teardown hook (with a broken sibling, sorted
 -- first, to prove one bad callback cannot stop the teardown) and a game
 -- package registered for co-removal by the full uninstall.
@@ -481,6 +632,26 @@ check(mdw.config.effectiveFontFamily == mdw.config.fontFamily,
 local preferredFont, renderedFont = mdw.getFontFamily()
 check(preferredFont == "Bitstream Vera Sans Mono" and renderedFont == preferredFont,
   "getFontFamily reports preferred and effective")
+
+-- 1g. Input bar on a Mudlet that cannot place its main input line: the game
+-- asked for it, and still nothing is built, no border counts it and the
+-- Sidebars menu offers no switch that would do nothing.
+do
+  check(mdw.config.useInputBar == true and not mdw.inputBarSupported() and not mdw.inputBarAvailable(),
+    "an input bar asked for on a Mudlet without the API is unavailable")
+  check(mdw.inputBarContainer == nil and mdw.inputLine == nil and H.labels["MDW_InputBarBg"] == nil
+    and mdw.inputBarHeight() == 0, "so nothing is built and it takes no height")
+  check(H.borders.bottom == mdw.config.promptBarHeight + mdw.config.dockGap,
+    "the bottom border is the prompt bar's alone")
+  check(mdw.sidebarsMenuItems.inputBar == nil and mdw.sidebarsMenuItems.promptBar ~= nil,
+    "and the Sidebars menu has no Input Bar row")
+  local ok, code = mdw.setInputBarVisible(true)
+  check(ok == false and code == "unsupported" and H.line.places == 0 and H.line.style == "",
+    "setInputBarVisible refuses as unsupported and touches nothing")
+  local described = mdw.describeLayout().inputBar
+  check(described.available == false and described.visible == false and described.height == 0,
+    "describeLayout reports it unavailable")
+end
 
 -- 2. Menus: exclusivity, close-all, per-open rebuilds
 mdw.toggleMenu("layout")
@@ -1387,6 +1558,44 @@ local flexed = math.floor((pbw - mdw.config.contentPaddingLeft * 2
   - mdw.promptBarMenuReserve() - 3 * mdw.config.promptGaugeGap) / 4)
 check(mdw.promptBarMenuReserve() > 0 and mdw.promptGauges.a._w == math.min(300, flexed),
   "gauge row reserves the settings button column")
+check(not mdw.config.promptBarMatchesMain and mdw.config.promptBarPaddingX == nil
+  and mdw.styles.promptBarBackground == mdw.styles.contentBackground
+  and mdw.promptBar:get_x() == mdw.config.contentPaddingLeft, -- stub labels report x in their container
+  "by default the prompt bar keeps a widget's background and the older insets")
+-- Opt-in: a bar on the main console's background, one inset for its text,
+-- gauges and button (a game lines them up with an input bar's field).
+mdw.config.promptBarMatchesMain, mdw.config.promptBarPaddingX = true, 10
+mdw.buildStyles()
+mdw.applyThemeStyles()
+mdw.updatePromptBar()
+local btn = mdw.promptBarMenuBtn
+-- This stub reports x within the bar's container.
+check(mdw.promptGauges.a:get_x() == 10 and mdw.promptBar:get_x() == 10
+  and btn:get_x() + btn:get_width() == pbw - 10,
+  "promptBarPaddingX insets the text, the gauge row and the button alike")
+check(mdw.promptBarBg._css:find(mdw.rgbToCss(mdw.resolveColors().mainBackground), 1, true) ~= nil
+  and mdw.styles.promptSplitter:find("border: none", 1, true) ~= nil,
+  "promptBarMatchesMain paints the bar in mainBackground with no resting line")
+mdw.config.promptBarMatchesMain, mdw.config.promptBarPaddingX = false, nil
+mdw.buildStyles()
+mdw.applyThemeStyles()
+mdw.updatePromptBar()
+-- Console scrollbars: opt-in, on the profile sheet, scoped to consoles, and
+-- handed back empty when switched off.
+check(H.profileSheet == "" and not mdw._profileSheetSet,
+  "by default MDW leaves the profile style sheet alone")
+mdw.config.styleConsoleScrollBars = true
+mdw.buildStyles()
+mdw.applyThemeStyles()
+check(H.profileSheet:find("TMainConsole QScrollBar:vertical", 1, true) ~= nil
+  and H.profileSheet:find(mdw.rgbToCss(mdw.resolveColors().mainBackground), 1, true) ~= nil
+  and H.profileSheet:find("border-radius", 1, true) ~= nil
+  and not H.profileSheet:find("\n%s*QScrollBar") ,
+  "styleConsoleScrollBars puts a console-scoped scrollbar sheet on the profile")
+mdw.config.styleConsoleScrollBars = false
+mdw.applyThemeStyles()
+check(H.profileSheet == "" and not mdw._profileSheetSet,
+  "switched off, the sheet MDW set is taken back off")
 mdw.setPromptGauges(nil)
 mdw.setPromptBarMenu(nil)
 check(H.labels["MDW_PromptBarMenuBtn"] == nil, "prompt bar settings button removed")
@@ -2691,6 +2900,270 @@ mdw.resetLayout({ keepGameSettings = false })
 flushTimers()
 check(mdw.gameSettings.KeyGame == nil, "keepGameSettings = false wipes them")
 
+-- 10n. Input bar: Mudlet's own main input line, placed in a strip at the
+-- bottom of the main area - between the docks, under the prompt bar. A
+-- function rather than a block: its locals would take the main chunk past
+-- Lua 5.1's 200-local cap, and a function has a cap of its own.
+;(function()
+  local cfg = mdw.config
+  H.enablePlacedLine(true)
+  mdw.rebuild()
+  flushTimers()
+  check(mdw.inputBarSupported() and mdw.inputBarAvailable() and mdw.isInputBarVisible(),
+    "the input bar is available once Mudlet can place the line")
+  -- One row as the line works it out (calcFontSize's height, the document
+  -- margins and its spare pixels), plus the field's padding.
+  local function fieldFor(size)
+    return math.ceil(size * 1.2) + 8 + 2 * cfg.inputBarFieldPadding
+  end
+  local fieldH = fieldFor(cfg.mainFontSize)
+  local stripH = cfg.inputBarPaddingTop + fieldH + cfg.inputBarPaddingBottom
+  local padX = cfg.inputBarPaddingLeft + cfg.inputBarPaddingRight
+  local between = 1600 - cfg.leftDockWidth - cfg.rightDockWidth
+  local strip = mdw.inputBarContainer
+  check(mdw.inputBarHeight() == stripH, "the strip is its padding around a one-row field")
+  check(strip:get_x() == cfg.leftDockWidth and strip:get_width() == between
+    and strip:get_y() == 900 - stripH and strip:get_height() == stripH,
+    "the strip spans between the docks at the bottom edge")
+  local g = H.line.geom
+  check(H.line.placed and g.x == cfg.leftDockWidth + cfg.inputBarPaddingLeft
+    and g.y == 900 - stripH + cfg.inputBarPaddingTop and g.w == between - padX and g.h == fieldH,
+    "the line is placed in the strip, inset by the strip's padding")
+  check(g.maxH == fieldH, "and held to one row: its maximum height is its height")
+  check(H.borders.bottom == cfg.promptBarHeight + stripH + cfg.dockGap,
+    "the bottom border reserves the strip under the prompt bar")
+  check(mdw.promptBarContainer:get_y() == 900 - stripH - cfg.promptBarHeight + cfg.separatorHeight,
+    "the prompt bar sits on the strip")
+  check(mdw.promptSeparator:get_y() == 900 - stripH - cfg.promptBarHeight - cfg.dockGap,
+    "and the separator caps the whole stack, strip included")
+  local _, areaTop, _, areaH = mdw.mainArea()
+  check(areaTop + areaH == 900 - cfg.promptBarHeight - stripH - cfg.dockGap,
+    "the main area ends above the strip (anchored floats follow it)")
+  check(H.line.style == mdw.styles.inputField and mdw.inputBarBg._css == mdw.styles.inputBar,
+    "the field and the strip wear the input bar's styles")
+  check(mdw.styles.inputField:find("QPlainTextEdit", 1, true) and not mdw.styles.inputField:find("margin", 1, true)
+    and not mdw.styles.inputField:find("font", 1, true),
+    "the field style sets no margin and no font")
+  -- TCommandLine fills its whole rectangle (setAutoFillBackground), so the
+  -- rounded box is a label behind a transparent line.
+  check(mdw.styles.inputField:find("transparent", 1, true)
+    and not mdw.styles.inputField:find("border-radius", 1, true)
+    and mdw.inputBarField and mdw.inputBarField._css == mdw.styles.inputFieldBox
+    and mdw.styles.inputFieldBox:find("border-radius", 1, true),
+    "the field's colour and corners are a label behind a transparent line")
+  local fl = mdw.inputLine
+  check(mdw.inputBarField:get_x() == fl:get_x() and mdw.inputBarField:get_y() == fl:get_y()
+    and mdw.inputBarField:get_width() == fl:get_width()
+    and mdw.inputBarField:get_height() == fl:get_height(),
+    "the field box has the line's geometry")
+  check(mdw.styles.inputBar:find(mdw.rgbToCss(mdw.resolveColors().mainBackground), 1, true),
+    "unset colours follow the theme")
+  check(mdw.sidebarsMenuItems.inputBar ~= nil, "the Sidebars menu offers the Input Bar row")
+  local described = mdw.describeLayout().inputBar
+  check(described.available and described.visible and described.height == stripH,
+    "describeLayout reports the strip")
+
+  -- Raising the line is placing it again where it is; it goes after the
+  -- strip it sits in and before the separator's grab strip.
+  H.raised = {}
+  local raisesBefore = H.line.raises
+  mdw.applyZOrder()
+  local at = {}
+  for i, name in ipairs(H.raised) do at[name] = i end
+  check(H.line.raises == raisesBefore + 1 and at.MDW_InputBarBg
+    and at.MDW_InputBarBg > at.MDW_PromptBarBg and at.MDW_InputBarBg < at.MDW_PromptSeparator,
+    "the z-order pass raises the strip with the prompt bar and the line over it")
+
+  -- A layout pass that changes nothing leaves the line alone: every move of
+  -- it is a placement, and they run per mouse move in a live drag.
+  local callsBefore = H.line.places + H.line.raises
+  mdw.layoutBars()
+  mdw.updatePromptBar()
+  check(H.line.places + H.line.raises == callsBefore, "a layout pass that changes nothing places nothing")
+
+  -- Bottom bars stack on the prompt bar, which sits on the strip.
+  local bar = mdw.createBar({ name = "InputBarStack", edge = "bottom", height = 20 })
+  check(bar.container:get_y() == 900 - stripH - cfg.promptBarHeight - 20
+    and mdw.promptSeparator:get_y() == 900 - stripH - cfg.promptBarHeight - 20 - cfg.dockGap
+    and H.borders.bottom == cfg.promptBarHeight + 20 + stripH + cfg.dockGap,
+    "a bottom bar stacks on the prompt bar, above the strip")
+  mdw.setPromptBarVisible(false)
+  check(bar.container:get_y() == 900 - stripH - 20,
+    "and drops onto the strip when the prompt bar is hidden")
+  mdw.setPromptBarVisible(true)
+  mdw.removeBar("InputBarStack")
+
+  mdw.setSidebarVisible("left", false)
+  g = H.line.geom
+  check(strip:get_x() == 0 and strip:get_width() == 1600 - cfg.rightDockWidth
+    and g.x == cfg.inputBarPaddingLeft and g.w == 1600 - cfg.rightDockWidth - padX,
+    "a sidebar toggle re-lays the strip and the line into the space it gave up")
+  mdw.setSidebarVisible("left", true)
+  local leftStart = cfg.leftDockWidth
+  fire("MDW_LeftSplitter", "click", { globalX = leftStart, globalY = 400 })
+  fire("MDW_LeftSplitter", "move", { globalX = leftStart + 30, globalY = 400 })
+  check(H.line.geom.x == cfg.leftDockWidth + cfg.inputBarPaddingLeft
+    and H.line.geom.w == 1600 - cfg.leftDockWidth - cfg.rightDockWidth - padX,
+    "the line follows a live dock-splitter drag")
+  fire("MDW_LeftSplitter", "release", {})
+  mdw.applyDockWidth("left", leftStart)
+
+  -- The prompt drag resizes the prompt bar only: the strip under it is
+  -- subtracted back out, as the bottom bars are.
+  local promptBefore = cfg.promptBarHeight
+  local sepY = mdw.promptSeparator:get_y()
+  fire("MDW_PromptSeparator", "click", { globalY = sepY })
+  fire("MDW_PromptSeparator", "move", { globalY = sepY - 10 })
+  fire("MDW_PromptSeparator", "release", {})
+  check(cfg.promptBarHeight == promptBefore + 10
+    and mdw.promptBarContainer:get_y() == 900 - stripH - cfg.promptBarHeight + cfg.separatorHeight
+    and H.borders.bottom == cfg.promptBarHeight + stripH + cfg.dockGap,
+    "prompt drag math subtracts the strip exactly")
+  mdw.applyPromptBarHeight(promptBefore)
+
+  mdw.setPromptBarVisible(false)
+  check(H.borders.bottom == stripH + cfg.dockGap and strip:get_y() == 900 - stripH and H.line.placed,
+    "with the prompt bar hidden the strip keeps the bottom edge")
+  mdw.setPromptBarVisible(true)
+
+  -- Off and on by value.
+  local ok, code = mdw.setInputBarVisible(false)
+  check(ok and code == "ok" and mdw.visibility.inputBar == false and not mdw.isInputBarVisible(),
+    "setInputBarVisible turns it off")
+  check(not H.line.placed and H.line.style == "" and strip._shown == false,
+    "off: the line goes home and the footer row gets its own look back")
+  check(H.borders.bottom == cfg.promptBarHeight + cfg.dockGap
+    and mdw.promptBarContainer:get_y() == 900 - cfg.promptBarHeight + cfg.separatorHeight,
+    "and the strip's height goes back to the main console")
+  check(select(2, mdw.setInputBarVisible(false)) == "already", "setting it off again reports already")
+  local saved = {}
+  table.load(HOME .. "/mdw_layout.lua", saved)
+  check(saved.docks.inputBarVisible == false, "the choice is saved with the layout")
+  ok, code = mdw.setInputBarVisible(true)
+  check(ok and code == "ok" and H.line.placed and H.line.style == mdw.styles.inputField
+    and H.borders.bottom == cfg.promptBarHeight + stripH + cfg.dockGap,
+    "and back on")
+
+  -- The Sidebars row is the player's switch.
+  fire("MDW_SidebarsMenu_inputBar", "click")
+  check(mdw.visibility.inputBar == false and not H.line.placed, "the Sidebars row turns it off")
+  fire("MDW_SidebarsMenu_inputBar", "click")
+  check(mdw.visibility.inputBar == true and H.line.placed, "and on")
+
+  -- The field is one row of the main console's font, whoever changed it.
+  local size = cfg.mainFontSize
+  mdw.setMainFontSize(size + 4)
+  g = H.line.geom
+  local bigStrip = cfg.inputBarPaddingTop + fieldFor(size + 4) + cfg.inputBarPaddingBottom
+  check(g.h == fieldFor(size + 4) and g.maxH == g.h and mdw.inputBarHeight() == bigStrip
+    and H.borders.bottom == cfg.promptBarHeight + bigStrip + cfg.dockGap
+    and strip:get_y() == 900 - bigStrip,
+    "a main font size change re-measures the field and re-lays the bottom chrome")
+  mdw.setMainFontSize(size)
+  H.mainFontSize = size + 2 -- the player's own change, in Mudlet's settings
+  raiseEvent("sysFontChangeEvent", "main", H.windowFont.main, size + 2)
+  check(H.line.geom.h == fieldFor(size + 2), "and so does one MDW did not make (sysFontChangeEvent)")
+  H.mainFontSize = size
+  raiseEvent("sysFontChangeEvent", "main", H.windowFont.main, size)
+  check(H.line.geom.h == fieldH, "back to the one-row field")
+
+  -- inputBarFieldPaddingY: the top and bottom alone, the sides unchanged.
+  cfg.inputBarFieldPaddingY = 2
+  mdw.buildStyles()
+  mdw.refreshInputBar()
+  mdw.applyThemeStyles()
+  check(H.line.geom.h == fieldH - 2 * (cfg.inputBarFieldPadding - 2)
+    and H.line.style:find("padding: 2px " .. cfg.inputBarFieldPadding .. "px", 1, true) ~= nil,
+    "inputBarFieldPaddingY shortens the field and keeps the side padding")
+  cfg.inputBarFieldPaddingY = nil
+  mdw.buildStyles()
+  mdw.refreshInputBar()
+  mdw.applyThemeStyles()
+  check(H.line.geom.h == fieldH, "and unset, the field is back to every-side padding")
+
+  -- inputBarMaxRows: the line asks for its rows' height and the strip grows
+  -- up to it, pushing the prompt bar up; past the limit the text scrolls.
+  local rowH = cfg.mainFontSize * 1.2
+  check(H.line.geom.maxH == fieldH, "one row by default: the line's maximum is its height")
+  cfg.inputBarMaxRows = 3
+  mdw.refreshInputBar()
+  local maxH = fieldH + math.ceil(rowH * 2)
+  check(H.line.geom.maxH == maxH and H.line.geom.h == fieldH,
+    "inputBarMaxRows raises the line's maximum and keeps it one row")
+  local twoRows = fieldH + math.ceil(rowH)
+  raiseEvent("sysMainCommandLineHeightChanged", fieldH, twoRows)
+  local grownStrip = cfg.inputBarPaddingTop + twoRows + cfg.inputBarPaddingBottom
+  check(H.line.geom.h == twoRows and mdw.inputBarHeight() == grownStrip
+    and strip:get_y() == 900 - grownStrip and mdw.inputBarField:get_height() == twoRows
+    and H.borders.bottom == cfg.promptBarHeight + grownStrip + cfg.dockGap
+    and mdw.promptBarContainer:get_y() == 900 - grownStrip - cfg.promptBarHeight + cfg.separatorHeight,
+    "a second row grows the strip upward and pushes the prompt bar up")
+  raiseEvent("sysMainCommandLineHeightChanged", twoRows, fieldH + 10 * rowH)
+  check(H.line.geom.h == maxH, "and the growth stops at inputBarMaxRows")
+  raiseEvent("sysMainCommandLineHeightChanged", maxH, fieldH)
+  check(H.line.geom.h == fieldH and mdw.inputBarHeight() == stripH
+    and H.borders.bottom == cfg.promptBarHeight + stripH + cfg.dockGap,
+    "and shrinks back to one row when the rows go")
+  raiseEvent("sysMainCommandLineHeightChanged", fieldH, twoRows)
+  mdw.setInputBarVisible(false)
+  mdw.setInputBarVisible(true)
+  check(H.line.geom.h == fieldH, "turning the bar off and on starts it at one row again")
+  cfg.inputBarMaxRows = 1
+  mdw.refreshInputBar()
+  check(H.line.geom.maxH == fieldH, "and back to one row")
+
+  -- A theme change restyles the field while MDW holds the line.
+  mdw.config.inputBarFieldBackgroundRGB = { 1, 2, 3 }
+  mdw.config.inputBarFieldForegroundRGB = { 4, 5, 6 }
+  mdw.buildStyles()
+  mdw.applyThemeStyles()
+  check(H.line.style:find("rgb(4,5,6)", 1, true), "a restyle reaches the held line")
+  check(mdw.inputBarField._css:find("rgb(1,2,3)", 1, true), "and the field box behind it")
+  mdw.config.inputBarFieldBackgroundRGB = nil
+  mdw.config.inputBarFieldForegroundRGB = nil
+  mdw.buildStyles()
+  mdw.applyThemeStyles()
+
+  -- The player sends the line home (Compact input line toggle): follow it.
+  -- MDW's own moves raise the same event and must not count.
+  resetMainCommandLineGeometry()
+  check(mdw.visibility.inputBar == false and strip._shown == false and H.line.style == ""
+    and H.borders.bottom == cfg.promptBarHeight + cfg.dockGap,
+    "a footer move MDW did not make hides the strip and gives the border back")
+  saved = {}
+  table.load(HOME .. "/mdw_layout.lua", saved)
+  check(saved.docks.inputBarVisible == false, "and is recorded as off")
+  mdw.setInputBarVisible(true)
+  check(H.line.placed and mdw.visibility.inputBar, "the player can bring it back")
+
+  -- Teardown gives the line back before the strip goes. That reset raises
+  -- the same footer event as the player's toggle, and must not read as one:
+  -- the bar is still on, for the next setup to place again.
+  local resetsBefore = H.line.resets
+  mdw.teardown()
+  check(H.line.resets > resetsBefore and not H.line.placed and H.line.style == ""
+    and mdw.inputBarContainer == nil and H.labels["MDW_InputBarBg"] == nil,
+    "teardown resets the line and removes the strip")
+  check(mdw.visibility.inputBar == true, "and its own footer move leaves the bar on")
+  mdw.setup()
+  flushTimers()
+  check(H.line.placed and mdw.inputBarContainer ~= strip and H.line.style == mdw.styles.inputField,
+    "the next setup places the line again")
+
+  -- Another package that took the line keeps it through MDW's teardown.
+  local other = Geyser.MainCommandLine:new({ name = "OtherLine", x = 5, y = 5, width = 200, height = 20 })
+  check(H.line.geom.x == 5 and mdw.inputLine.placed == false, "another window can take the line")
+  resetsBefore = H.line.resets
+  mdw.teardown()
+  check(H.line.resets == resetsBefore and H.line.placed and H.line.geom.x == 5,
+    "MDW's teardown leaves a line it no longer holds where it is")
+  other:delete()
+  check(not H.line.placed, "(the other window gives it back)")
+  mdw.setup()
+  flushTimers()
+  check(H.line.placed and mdw.isInputBarVisible(), "and the next setup places it again")
+end)()
+
 -- 11. Full uninstall restores and clears, and takes registered game
 -- packages down FIRST (their handlers may still need live MDW APIs).
 local teardownsBefore = TEARDOWN_RUNS
@@ -2704,6 +3177,8 @@ mdw.uninstall()
 check(H.windowFont.main == "Bitstream Vera Sans Mono",
   "uninstall restores the player's own main console font")
 check(not mdw.isSetUp, "uninstall tears down")
+check(not H.line.placed and H.line.style == "" and mdw.inputLine == nil,
+  "uninstall gives the main input line back to the footer row, in its own look")
 check(TEARDOWN_RUNS > teardownsBefore, "onTeardown callbacks ran during uninstall")
 check(not io.exists(HOME .. "/mdw_layout.lua"), "uninstall removed the layout file")
 check(UNINSTALLED[uninstallsBeforeFull + 1] == "TestGameUI"

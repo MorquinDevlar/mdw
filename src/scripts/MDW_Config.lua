@@ -157,6 +157,36 @@ mdw.config = {
   usePromptTrigger = true,
   minMainHeight = 100,  -- Minimum main-console height preserved when resizing the prompt bar
 
+  -- Layout: Input bar (mdw.createInputBar) - Mudlet's own main input line,
+  -- taken out of its footer row and placed in a strip under the prompt bar,
+  -- between the docks. OPT-IN: a game seeds mdw.gameConfig.useInputBar = true
+  -- to ask for it, and it stays inert on a Mudlet without
+  -- setMainCommandLineGeometry. The player then turns it on and off from the
+  -- Sidebars menu (mdw.visibility.inputBar, persisted like the prompt bar's).
+  -- useInputBar is read as the UI is built, so changing it lands on the next
+  -- setup, like any other mdw.gameConfig seed.
+  useInputBar = false,
+  inputBarPaddingTop = 4,     -- Strip padding around the field (px)
+  inputBarPaddingRight = 10,
+  inputBarPaddingBottom = 6,
+  inputBarPaddingLeft = 10,
+  inputBarFieldPadding = 6,   -- Padding inside the field, every side (px)
+  -- Top and bottom padding inside the field, when it should differ from the
+  -- sides: the field is one row tall, so this is most of its height. nil
+  -- uses inputBarFieldPadding.
+  inputBarFieldPaddingY = nil,
+  -- How many rows the field grows to (Shift+Return, or text that wraps),
+  -- pushing the prompt bar up as it does. Past it the text scrolls inside
+  -- the field. 1 keeps the field one row tall. Mudlet's own limit is 10.
+  inputBarMaxRows = 1,
+  inputBarFieldRadius = 4,    -- Corner radius of the field (px)
+  -- Colours as { r, g, b }. Left unset, they follow the theme: the strip is
+  -- the main console's own background (mainBackground), the field the menu
+  -- background, its text the widget foreground.
+  -- inputBarBackgroundRGB = nil,
+  -- inputBarFieldBackgroundRGB = nil,
+  -- inputBarFieldForegroundRGB = nil,
+
   -- Layout: Prompt-bar gauge row (mdw.setPromptGauges - a game package can
   -- declare Geyser gauges rendered in a row above the prompt text)
   promptGaugeHeight = 16,    -- Height of each gauge (px)
@@ -173,6 +203,28 @@ mdw.config = {
   rowSliderStep = 5,    -- Units one wheel notch moves a slider row (row.step overrides)
   menuButtonSize = 20,  -- Size of the settings (vertical-ellipsis) buttons (px)
   menuButtonFontSize = 14, -- Glyph size of those buttons (pt; the web uses 16px)
+  -- The prompt bar's settings button face: U+22EE vertical ellipsis, the web
+  -- client's pattern. A game can seed another glyph (e.g. U+2630 for a burger).
+  promptBarMenuGlyph = "\226\139\174",
+  -- The web client's prompt bar sits on the terminal's own background, so it
+  -- reads as floating above the input rather than as a panel: true paints
+  -- the bar (and its console) in mainBackground and drops the resting line
+  -- over it. false keeps the widget background and the line.
+  promptBarMatchesMain = false,
+  -- One horizontal inset for the prompt bar's text, gauge row and settings
+  -- button, so their edges line up with an input bar's field below
+  -- (inputBarPaddingLeft/Right). nil keeps the older layout: content at
+  -- contentPaddingLeft, the button 2px from the right edge.
+  promptBarPaddingX = nil,
+  -- Console scrollbars (the main console and every widget console): a thin
+  -- rounded handle on the console's own background, the web client's
+  -- dockview look, instead of the platform's bar. OPT-IN because it goes
+  -- through setProfileStyleSheet, which REPLACES any profile style sheet the
+  -- player set (Mudlet has no getter to merge with). Handle colours as
+  -- { r, g, b }; the track is mainBackground.
+  styleConsoleScrollBars = false,
+  consoleScrollBarHandleRGB = { 58, 53, 48 },      -- web #3a3530
+  consoleScrollBarHandleHoverRGB = { 90, 82, 74 },
 
   -- Layout: Tabbed widgets
   tabBarHeight = 22, -- Height of tab button bar
@@ -328,6 +380,8 @@ mdw.config = {
     { name = "leftSidebar",  label = "Left Sidebar" },
     { name = "rightSidebar", label = "Right Sidebar" },
     { name = "promptBar",    label = "Prompt Bar" },
+    -- Listed only where the bar can exist (see mdw.createSidebarsDropdown).
+    { name = "inputBar",     label = "Input Bar" },
   },
 }
 
@@ -592,6 +646,9 @@ mdw.visibility = {
   leftSidebar = true,
   rightSidebar = true,
   promptBar = true,
+  -- The player's half of the input bar; the game's half is
+  -- config.useInputBar, and the bar shows only when both say so.
+  inputBar = true,
 }
 
 -- Menu open-state, one flag per header dropdown. Keys match mdw.menuDefs in

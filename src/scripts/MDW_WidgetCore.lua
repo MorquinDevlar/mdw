@@ -1961,8 +1961,10 @@ function mdw.togglePromptBar()
     if mdw.promptBarContainer then mdw.promptBarContainer:hide() end
     mdw.promptSeparator:hide()
   end
-  -- The bar is bottom chrome, so the area's bottom edge just moved with it.
-  mdw.repositionAnchoredFloats()
+  -- The bar is bottom chrome, so the area's bottom edge just moved with it,
+  -- and so did the bottom bars stacked on it: layoutBars re-seats those and
+  -- then the floats attached to that edge.
+  mdw.layoutBars()
   mdw.applyZOrder()
   mdw.saveLayout()
 end
@@ -1973,13 +1975,15 @@ function mdw.updatePromptBar()
   local leftOffset = mdw.visibility.leftSidebar and cfg.leftDockWidth or 0
   local rightOffset = mdw.visibility.rightSidebar and cfg.rightDockWidth or 0
   local promptBarWidth = winW - leftOffset - rightOffset
-  local consoleWidth = promptBarWidth - cfg.contentPaddingLeft - mdw.promptBarMenuReserve()
+  local padLeft, padRight = mdw.promptBarPadding()
+  local consoleWidth = promptBarWidth - padLeft - mdw.promptBarMenuReserve()
 
   if mdw.promptBarContainer then
     mdw.promptBarContainer:move(leftOffset, nil)
     mdw.promptBarContainer:resize(promptBarWidth, nil)
   end
   if mdw.promptBar then
+    mdw.promptBar:move(padLeft, nil)
     mdw.promptBar:resize(consoleWidth, nil)
     if mdw.promptBar.setWrap then
       local promptSize = mdw.getPromptEffectiveFontSize()
@@ -1993,7 +1997,7 @@ function mdw.updatePromptBar()
   end
   mdw.layoutPromptGauges()
   if mdw.promptBarMenuBtn then
-    mdw.promptBarMenuBtn:move(promptBarWidth - cfg.menuButtonSize - 2, nil)
+    mdw.promptBarMenuBtn:move(promptBarWidth - cfg.menuButtonSize - padRight, nil)
   end
   -- Chrome bars share the prompt bar's span and re-lay with it (window
   -- resize, sidebar toggles, dock splitter drags all route through here).
@@ -2253,6 +2257,19 @@ function mdw.setPromptBarVisible(on)
   return true, "ok"
 end
 
+--- Show or hide the input bar by value (see mdw.createInputBar).
+-- @return ok, code - "ok", "already", "unsupported" (this Mudlet cannot
+--   place its main input line) or "disabled" (the game did not ask for the
+--   bar, or the UI is not built). The two refusals change nothing.
+function mdw.setInputBarVisible(on)
+  if not mdw.inputBarSupported() then return false, "unsupported" end
+  if not (mdw.inputBarAvailable() and mdw.inputBarContainer) then return false, "disabled" end
+  on = on and true or false
+  if (mdw.visibility.inputBar and true or false) == on then return true, "already" end
+  mdw.toggleSidebarsItem("inputBar")
+  return true, "ok"
+end
+
 --- Set the height of the widget's dock occupant (its group).
 -- @return ok, code, appliedHeight - "ok", "unknown_widget", "invalid", or
 --   "fill" when the occupant's height is computed rather than set.
@@ -2330,7 +2347,7 @@ function mdw.mainArea()
   local right = mdw.visibility.rightSidebar and (cfg.rightDockWidth + cfg.dockGap) or 0
   local top = cfg.headerHeight + mdw.barsHeight("top")
   local bottomChrome = (mdw.visibility.promptBar and cfg.promptBarHeight or 0)
-    + mdw.barsHeight("bottom")
+    + mdw.barsHeight("bottom") + mdw.inputBarHeight()
   return left, top, winW - left - right,
     winH - top - (bottomChrome > 0 and bottomChrome + cfg.dockGap or 0)
 end
