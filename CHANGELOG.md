@@ -10,6 +10,8 @@ verbatim as the GitHub release notes.
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-07
+
 ### Added
 - Input bar: `mdw.gameConfig.useInputBar = true` moves Mudlet's own input
   line into a strip under the prompt bar, between the docks. It is inert on
