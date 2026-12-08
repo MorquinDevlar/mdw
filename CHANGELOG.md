@@ -10,6 +10,8 @@ verbatim as the GitHub release notes.
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-08
+
 ### Added
 - `mdw.setHeaderStatus({ left, center, right })` puts a game's own text in
   the header bar: `left` after the last menu button, `center` on the middle
