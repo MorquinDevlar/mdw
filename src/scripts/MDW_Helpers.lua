@@ -267,12 +267,48 @@ function mdw.buildStyles()
   ]], cssMenuBg, family, cfg.headerMenuFontSize, cfg.menuPaddingLeft,
     cssMenuBorder)
 
+  -- A game's status text in the header (mdw.setHeaderStatus): the buttons'
+  -- face on the pane's own background. The left and right parts span the
+  -- header's open stretch and Qt aligns each one's text inside it, the left
+  -- part to the left and the right part to the right, so the right part ends
+  -- flush with the edge however far the estimated glyph width is from the one
+  -- Qt draws. The centre part's label is laid out symmetric around the point
+  -- its text's middle belongs at, and Qt centres the text in it, for the
+  -- same reason.
+  local statusFace = [[
+    QLabel {
+      background-color: transparent;
+      font-family: '%s';
+      font-size: %dpx;
+      qproperty-alignment: '%s';
+    }
+  ]]
+  mdw.styles.headerStatusLeft = string.format(statusFace, family, cfg.headerMenuFontSize,
+    "AlignLeft | AlignVCenter")
+  mdw.styles.headerStatusCenter = string.format(statusFace, family, cfg.headerMenuFontSize,
+    "AlignCenter")
+  mdw.styles.headerStatusRight = string.format(statusFace, family, cfg.headerMenuFontSize,
+    "AlignRight | AlignVCenter")
+
   mdw.styles.menuItem = string.format([[
     QLabel {
       background-color: transparent;
       font-family: '%s';
       font-size: %dpx;
       padding-left: %dpx;
+    }
+  ]], family, cfg.headerMenuFontSize, cfg.menuPaddingLeft)
+
+  -- The ">" at the right edge of a gear row that opens a flyout: a label on
+  -- the row's own rectangle, its text aligned right, the row's padding kept
+  -- on that side, so it ends where the row's text would.
+  mdw.styles.menuItemArrow = string.format([[
+    QLabel {
+      background-color: transparent;
+      font-family: '%s';
+      font-size: %dpx;
+      padding-right: %dpx;
+      qproperty-alignment: 'AlignRight | AlignVCenter';
     }
   ]], family, cfg.headerMenuFontSize, cfg.menuPaddingLeft)
 
@@ -903,13 +939,18 @@ function mdw.applyZOrder()
   if mdw.promptSeparator then safeRaise(mdw.promptSeparator) end
 
   -- Layer 9: Menus (raised last so a tall dropdown is never clipped behind
-  -- the prompt bar; the click-away overlay sits just below the menu labels)
+  -- the prompt bar; the click-away overlay sits just below the menu labels).
+  -- Top-level menus first, flyouts (registry entries with a parent) after
+  -- them, so a flyout is drawn over the dropdown it hangs beside - over its
+  -- border, and over all of it where a small window shifts the flyout left.
   if mdw.menuOverlay then safeRaise(mdw.menuOverlay) end
-  for _, def in ipairs(mdw.menuDefs or {}) do
-    if mdw.menus[def.key] then
-      if mdw[def.bg] then safeRaise(mdw[def.bg]) end
-      for _, label in ipairs(mdw[def.labels] or {}) do
-        safeRaise(label)
+  for pass = 1, 2 do
+    for _, def in ipairs(mdw.menuDefs or {}) do
+      if mdw.menus[def.key] and (def.parent ~= nil) == (pass == 2) then
+        if mdw[def.bg] then safeRaise(mdw[def.bg]) end
+        for _, label in ipairs(mdw[def.labels] or {}) do
+          safeRaise(label)
+        end
       end
     end
   end
@@ -1669,6 +1710,17 @@ function mdw.applyThemeStyles()
       btn:decho("<" .. cfg.headerTextColor .. ">" .. def.buttonText)
     end
   end
+  -- The header status the same way: its colours are the game's own decho,
+  -- but the face and the size are the header's, and the text has to be
+  -- echoed again at the size just set. Forgetting what each label last showed
+  -- is what makes the re-lay below echo it; a new menu font also changes the
+  -- glyph width every position there is measured in.
+  for _, label in pairs(mdw.headerStatusLabels or {}) do
+    label:setStyleSheet(mdw.styles[label._mdwStyle])
+    label:setFontSize(cfg.headerMenuFontSize)
+    label._mdwText = nil
+  end
+  if mdw.layoutHeaderStatus then mdw.layoutHeaderStatus() end
 
   -- Admin gear button: re-tint and refresh its hover colors for the new theme
   if mdw.updateAdminButtonIcon then mdw.updateAdminButtonIcon() end

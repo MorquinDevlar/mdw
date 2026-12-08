@@ -8,7 +8,8 @@ local HOME = (os.getenv("TMPDIR") or "/tmp") .. "/mdw-smoke-home"
 os.execute("mkdir -p " .. HOME)
 
 local WIN_W, WIN_H = 1600, 900
-local H = { callbacks = {}, handlers = {}, timers = {}, labels = {}, scrolls = {}, raised = {} }
+local H = { callbacks = {}, handlers = {}, timers = {}, labels = {}, scrolls = {}, raised = {},
+  clickthrough = {} }
 
 local function resolveDim(v, total)
   if type(v) == "string" then
@@ -374,7 +375,13 @@ function deleteLabel(name)
   if el then el._deleted = true end
   H.labels[name] = nil
 end
-function enableClickthrough() end
+-- Recorded with the style sheet the label had at that moment: Mudlet can drop
+-- a sheet set before the clickthrough, so a label that needs both gets the
+-- sheet after it, and a test can see which came first.
+function enableClickthrough(name)
+  local el = H.labels[name]
+  H.clickthrough[name] = { css = el and el._css }
+end
 function enableTrigger() end
 function disableTrigger() end
 ECHOED = {} -- cecho text, when a test wants to read what MDW said
@@ -653,13 +660,17 @@ do
     "describeLayout reports it unavailable")
 end
 
--- 2. Menus: exclusivity, close-all, per-open rebuilds
+-- 2. Menus: exclusivity, close-all, per-open rebuilds. MDW's own four menus
+-- are flyouts of the gear, so a script opening one opens the gear with it.
 mdw.toggleMenu("layout")
-check(mdw.menus.layout, "layout menu opens")
+check(mdw.menus.layout and mdw.menus.admin, "layout menu opens, the gear open behind it")
 mdw.toggleMenu("theme")
-check(mdw.menus.theme and not mdw.menus.layout, "theme menu opens exclusively")
+check(mdw.menus.theme and not mdw.menus.layout and mdw.menus.admin,
+  "theme menu opens exclusively of its sibling and keeps the gear open")
 mdw.toggleMenu("admin")
-check(mdw.menus.admin and not mdw.menus.theme, "admin menu opens exclusively")
+check(not mdw.menus.admin and not mdw.menus.theme, "toggling the open gear closes it and its flyout")
+mdw.toggleMenu("admin")
+check(mdw.menus.admin and not mdw.menus.theme, "admin menu opens on its own")
 local uninstallItem = H.labels["MDW_AdminMenu_Uninstall"]
 check(uninstallItem ~= nil
   and uninstallItem._echoed[#uninstallItem._echoed]:find("Uninstall WillowdaleUI", 1, true) ~= nil,
@@ -705,7 +716,8 @@ check(H.labels["MDW_MenuOverlay"] == nil, "click-away overlay reclaimed")
 -- Exclusivity works in both directions with the dropdowns
 mdw.toggleMenu("layout")
 mdw.showContextMenu(nil, { { label = "One", onClick = function() end } }, 10, 10)
-check(mdw.menus.context and not mdw.menus.layout, "context menu closes open dropdowns")
+check(mdw.menus.context and not mdw.menus.layout and not mdw.menus.admin,
+  "context menu closes open dropdowns, the gear with its flyout")
 check(H.labels["MDW_ContextMenuTitle"] == nil and H.labels["MDW_ContextMenuTitleSep"] == nil,
   "untitled menu skips the header row and its divider")
 mdw.closeAllMenus()
@@ -721,7 +733,8 @@ mdw.closeAllMenus()
 mdw.toggleMenu("layout")
 mdw.showContextMenu(nil, { { label = "One", onClick = function() end } }, 10, 10)
 mdw.toggleMenu("layout")
-check(mdw.menus.layout and not mdw.menus.context, "opening a dropdown closes the context menu")
+check(mdw.menus.layout and mdw.menus.admin and not mdw.menus.context,
+  "opening a dropdown closes the context menu")
 mdw.closeAllMenus()
 
 -- Position defaults to the mouse; near-edge opens clamp fully on screen
@@ -734,19 +747,36 @@ check(ctxBg._x + ctxBg._w <= 1600 and ctxBg._y + ctxBg._h <= 900, "menu clamps i
 mdw.closeAllMenus()
 check(H.labels["MDW_ContextMenuBg"] == nil, "closeAllMenus destroys the context menu")
 mdw.adjustMainFontSize(1)
-check(mdw.config.mainFontSize == 12 and mdw.menus.layout, "font adjuster bumps size and reopens menu")
+check(mdw.config.mainFontSize == 12 and mdw.menus.layout and mdw.menus.admin,
+  "font adjuster bumps size and reopens menu, beside the gear")
 
--- 2b. Menu font change must re-lay the header bar itself (regression: only
--- the rebuilt dropdown used to pick the new size up)
-local oldThemeX = mdw.headerButtonX.themeButton
-local oldThemeW = mdw.themeButton:get_width()
-local menuFontBefore = mdw.config.headerMenuFontSize
-mdw.adjustMenuFontSize(1)
-check(mdw.config.headerMenuFontSize == menuFontBefore + 1, "menu font size bumped")
-check(mdw.themeButton:get_width() > oldThemeW, "header buttons re-sized for new menu font")
-check(mdw.headerButtonX.themeButton > oldThemeX, "later header buttons shifted right")
-check(mdw.widgetsMenuBg:get_x() == mdw.headerButtonX.widgetsButton, "widgets dropdown re-anchored")
-mdw.closeAllMenus()
+-- 2b. Menu font change from the Font Size flyout's own Top Menu row: the gear
+-- dropdown is open behind it, so it re-lays in place for the new glyph width,
+-- and the flyout and the prebuilt ones hang off its new right edge.
+do
+  local cfg = mdw.config
+  local gearBg = H.labels["MDW_AdminMenuBg"]
+  local gearW = gearBg._w
+  local menuFontBefore = cfg.headerMenuFontSize
+  fire("MDW_LM_MenuFont_Plus", "click")
+  check(cfg.headerMenuFontSize == menuFontBefore + 1, "menu font size bumped")
+  check(mdw.menus.admin and mdw.menus.layout and H.labels["MDW_AdminMenuBg"] == gearBg,
+    "the gear and the Font Size flyout stay open, the gear re-laid rather than rebuilt")
+  check(gearBg._w == math.max(cfg.menuWidth, cfg.menuPaddingLeft * 2
+      + #("Uninstall " .. cfg.uiName) * mdw.charWidthEstimate(cfg.headerMenuFontSize))
+    and gearBg._w > gearW,
+    "the open gear dropdown widened for the new glyph width")
+  local row = H.labels["MDW_AdminMenu_Sub_layout"]
+  check(row._fontSize == cfg.headerMenuFontSize and row._w == gearBg._w
+    and H.labels["MDW_AdminMenu_Sub_layout_Arrow"]._fontSize == cfg.headerMenuFontSize,
+    "and its rows took the new size and width")
+  check(H.labels["MDW_LayoutMenuBg"]._x == gearBg._x + gearBg._w - 2
+    and H.labels["MDW_LayoutMenuBg"]._y == row._y,
+    "the Font Size flyout re-anchored on the wider gear")
+  check(mdw.widgetsMenuBg:get_x() == gearBg._x + gearBg._w - 2,
+    "the prebuilt Widgets flyout, rebuilt for the new size, anchors there too")
+  mdw.closeAllMenus()
+end
 
 -- 2c. Gear-menu rows contributed by game packages (mdw.addMenuItem). The
 -- gear rebuilds on every open, so a getter label/checked shows live state.
@@ -780,13 +810,16 @@ check(gearRow ~= nil and gearText("MDW_AdminMenu_Game1"):find("[ ] ", 1, true) ~
   "a checked row draws an unticked box")
 check(gearText("MDW_AdminMenu_Game1"):find(mdw.config.headerTextColor, 1, true) ~= nil,
   "the box uses the shared renderer's colour, like every other dropdown")
-check(gearRow._y < H.labels["MDW_AdminMenu_Rebuild"]._y
+check(H.labels["MDW_AdminMenu_Sub_theme"]._y < H.labels["MDW_AdminMenu_SubSep"]._y
+  and H.labels["MDW_AdminMenu_SubSep"]._y < gearRow._y
+  and gearRow._y < H.labels["MDW_AdminMenu_Rebuild"]._y
   and H.labels["MDW_AdminMenu_Rebuild"]._y < H.labels["MDW_AdminMenu_Uninstall"]._y,
-  "game rows lead; Uninstall stays at the bottom")
-check(H.labels["MDW_AdminMenu_Sep"] ~= nil and H.labels["MDW_AdminMenu_Sep"]._h == 1,
+  "game rows follow the submenu rows and their divider; Uninstall stays at the bottom")
+check(H.labels["MDW_AdminMenu_Sep"] ~= nil and H.labels["MDW_AdminMenu_Sep"]._h == 1
+  and gearRow._y < H.labels["MDW_AdminMenu_Sep"]._y
+  and H.labels["MDW_AdminMenu_Sep"]._y < H.labels["MDW_AdminMenu_Rebuild"]._y,
   "a divider separates the game rows from MDW's own")
-check(H.labels["MDW_AdminMenuBg"]._h >= 3 * mdw.config.menuItemHeight,
-  "the dropdown grew by the row it gained")
+H.gearHWithRow = H.labels["MDW_AdminMenuBg"]._h
 fire("MDW_AdminMenu_Game1", "click")
 check(gearRan == 1 and not mdw.menus.admin, "clicking a row runs it and closes the menu")
 gearOn = true
@@ -799,6 +832,11 @@ check(select(2, mdw.removeMenuItem("conn")) == "ok"
 mdw.toggleMenu("admin")
 check(H.labels["MDW_AdminMenu_Game1"] == nil and H.labels["MDW_AdminMenu_Sep"] == nil,
   "with no game rows the divider goes too")
+check(H.labels["MDW_AdminMenu_SubSep"] ~= nil,
+  "and the one under the submenu rows stays, dividing them from Rebuild UI")
+check(H.gearHWithRow - H.labels["MDW_AdminMenuBg"]._h
+  == mdw.config.menuItemHeight + mdw.config.menuPadding,
+  "the dropdown is shorter by the row and the divider it lost")
 mdw.closeAllMenus()
 
 -- 2d. Header dropdowns contributed by game packages (mdw.addHeaderMenu). A
@@ -809,7 +847,9 @@ check(select(2, mdw.addHeaderMenu({ title = "No Id" })) == "invalid",
   "a menu without an id is refused")
 check(select(2, mdw.addHeaderMenu({ id = "combat" })) == "invalid",
   "and one without a title - the bar is laid out from its glyph width")
-local themeX = mdw.headerButtonX.themeButton
+check(next(mdw.headerButtonX) == nil and H.labels["MDW_ThemeButton"] == nil
+  and H.labels["MDW_SidebarsButton"] == nil,
+  "before it the header has no text button at all, only the gear")
 check(select(2, mdw.addHeaderMenu({ id = "combat", title = "Combat", items = function()
   return {
     { label = "Auto-attack", checked = function() return hmOn end,
@@ -820,9 +860,10 @@ check(select(2, mdw.addHeaderMenu({ id = "combat", title = "Combat", items = fun
 end })) == "ok", "menu added")
 check(H.labels["MDW_GameMenu_combat_Button"] ~= nil,
   "a menu declared while the bar is up builds its button immediately")
-check(mdw.headerButtonX["_gameMenuButton_combat"] > themeX
-  and mdw.headerButtonX.themeButton == themeX,
-  "game menus follow MDW's own, which do not move for them")
+check(mdw.headerButtonX["_gameMenuButton_combat"]
+  == mdw.adminButton:get_x() + mdw.adminButton:get_width() + mdw.config.menuPaddingLeft
+  and H.labels["MDW_GameMenu_combat_Button"]._x == mdw.headerButtonX["_gameMenuButton_combat"],
+  "the first game menu stands a padding after the gear")
 check(select(2, mdw.addHeaderMenu({ id = "combat", title = "Combat", items = {} })) == "replaced",
   "re-declaring a known id replaces in place")
 check(#mdw.gameHeaderMenus == 1, "the replace left one menu, not two")
@@ -843,8 +884,8 @@ mdw.addHeaderMenu({ id = "combat", title = "Combat", items = function()
 end })
 mdw.toggleMenu("theme")
 fire("MDW_GameMenu_combat_Button", "click")
-check(mdw.menus["gameMenu_combat"] and not mdw.menus.theme,
-  "opening a game menu closes MDW's own, like every other header menu")
+check(mdw.menus["gameMenu_combat"] and not mdw.menus.theme and not mdw.menus.admin,
+  "opening a game menu closes the gear and its flyout, like every other header menu")
 local function hmText(name)
   local l = H.labels[name]
   return l and l._echoed[#l._echoed] or ""
@@ -1017,8 +1058,14 @@ local function attachedDefs()
   end
   return n
 end
+H.statusColsAttached = mdw.headerStatusColumns()
 dofile(SRC .. "MDW_Menus.lua")
 check(attachedDefs() == 0, "a script re-run drops the menu from the fresh registry")
+-- A game declares its header status from onReady, which in a setup runs
+-- before the sync below - so the open stretch must already leave room for the
+-- button this menu is about to get back.
+check(mdw.headerStatusColumns() == H.statusColsAttached,
+  "the header status still counts the detached menu's button when it measures the open stretch")
 mdw.syncGameHeaderMenus()
 check(attachedDefs() == 1 and mdw.gameHeaderMenus[1].rebuild ~= staleRebuild,
   "the sync re-attaches it, with the reloaded build's renderer")
@@ -1035,6 +1082,518 @@ check(H.labels["MDW_GameMenu_combat_Button"] == nil
   and H.labels["MDW_GameMenu_combat_Bg"] == nil,
   "withdrawal reclaims the button and the dropdown")
 check(mdw.menus["gameMenu_combat"] == nil, "and its open-state flag")
+
+-- 2e. The header status (mdw.setHeaderStatus): a game's own line of text in
+-- the header's open stretch, its left part after the last menu button, its
+-- centre part on the middle of the window and its right part flush right.
+-- MDW owns where it sits and never lets it reach a button, and a clock
+-- re-declared every second must not move or re-echo what did not change.
+do
+  local cfg = mdw.config
+  local L, R = H.labels["MDW_HeaderStatusLeft"], H.labels["MDW_HeaderStatusRight"]
+  local C = H.labels["MDW_HeaderStatusCenter"]
+  check(L ~= nil and C ~= nil and R ~= nil and L.container == mdw.headerPane
+    and C.container == mdw.headerPane and R.container == mdw.headerPane,
+    "the header builds three status labels, inside the pane")
+  check(not L._shown and not C._shown and not R._shown, "hidden while nothing is declared")
+  check(L._mdwOwner == nil and C._mdwOwner == nil and R._mdwOwner == nil,
+    "and MDW's own, stamped with no game")
+  check(select(2, mdw.setHeaderStatus("text")) == "invalid"
+    and select(2, mdw.setHeaderStatus({ left = 5 })) == "invalid"
+    and select(2, mdw.setHeaderStatus({ center = {} })) == "invalid",
+    "a status that is not a table of strings is refused")
+
+  -- Where the buttons end: past the last game menu's button, or a padding
+  -- past the gear when no game declared a menu, which is the case here.
+  local function buttonsEnd()
+    local gear = mdw.adminButton
+    local last = gear:get_x() + gear:get_width() + cfg.menuPaddingLeft
+    for _, def in ipairs(mdw.menuDefs) do
+      local btn = def.buttonText and mdw[def.button]
+      if btn then last = math.max(last, btn:get_x() + btn:get_width()) end
+    end
+    return last
+  end
+  local function cw() return mdw.charWidthEstimate(cfg.headerMenuFontSize) end
+  check(#mdw.gameHeaderMenus == 0 and next(mdw.headerButtonX) == nil,
+    "no game menu is declared here, so only the gear stands before the status")
+  check(mdw.headerStatusColumns()
+    == math.floor((WIN_W - buttonsEnd() - cfg.headerStatusGap * 3 - cfg.menuPaddingLeft) / cw()),
+    "headerStatusColumns counts the run from the last button to the right edge, less three gaps,"
+    .. " at the menu font")
+
+  local left = "<196,163,90>Playing as: <153,153,153>Morquin, Lvl. 4, Weaver"
+  local right = "<153,153,153>Connection time: 00:12:53"
+  check(select(2, mdw.setHeaderStatus({ left = left, right = right })) == "ok", "a status is declared")
+  -- Painted with every space as &nbsp;, or the HTML a label renders would
+  -- fold a run of them and the text would fall short of its measured width.
+  local function painted(s) return (s:gsub(" ", "&nbsp;")) end
+  check(L._shown and L._echoed[#L._echoed] == painted(left)
+    and R._shown and R._echoed[#R._echoed] == painted(right),
+    "both parts show their decho text, spaces kept as typed")
+  -- Both labels span the open stretch and Qt aligns the text in each, so the
+  -- right part ends at the edge whatever width Qt draws the glyphs at.
+  local function spansStretch(label)
+    return label._x == buttonsEnd() + cfg.headerStatusGap
+      and label._x + label._w == WIN_W - cfg.menuPaddingLeft
+  end
+  check(spansStretch(L) and spansStretch(R),
+    "both parts span from a gap after the last button to the header's right padding")
+  check(L._css == mdw.styles.headerStatusLeft and L._css:find("AlignLeft", 1, true)
+    and R._css == mdw.styles.headerStatusRight and R._css:find("AlignRight", 1, true),
+    "the left part's text aligned left and the right part's right")
+  check(L._fontSize == cfg.headerMenuFontSize and R._fontSize == cfg.headerMenuFontSize,
+    "in the menu font")
+  check(mdw.headerStatus.owner == nil, "declared outside onReady, it carries no owner")
+
+  -- The clock case: the same status again touches nothing, a tick re-echoes
+  -- only the part that changed, and a text of the same length moves nothing.
+  local rightEchoes, leftEchoes, rightMoves = #R._echoed, #L._echoed, R._moves or 0
+  mdw.setHeaderStatus({ left = left, right = right })
+  check(#R._echoed == rightEchoes and #L._echoed == leftEchoes and (R._moves or 0) == rightMoves,
+    "the same status again reaches no label")
+  mdw.setHeaderStatus({ left = left, right = "<153,153,153>Connection time: 00:12:54" })
+  check(#R._echoed == rightEchoes + 1 and #L._echoed == leftEchoes and (R._moves or 0) == rightMoves,
+    "a clock tick re-echoes the right part alone and moves nothing")
+  mdw.setHeaderStatus({ left = left, right = "<153,153,153>Connection time: 100:00:00" })
+  check((R._moves or 0) == rightMoves and #R._echoed == rightEchoes + 2,
+    "a longer text moves nothing either: only the layout places the labels")
+
+  -- Fit: the parts share headerStatusColumns, and MDW sheds a whole part
+  -- rather than let the text reach a button - the left before the right.
+  local n = mdw.headerStatusColumns()
+  local function xs(k) return "<1,2,3>" .. string.rep("x", k) end
+  mdw.setHeaderStatus({ left = xs(n - 10), right = xs(10) })
+  check(L._shown and R._shown, "two parts exactly as long as the open stretch both show")
+  check(n * cw() + cfg.headerStatusGap * 2 <= L._w,
+    "and the columns counted, with a gap between each two of three parts, fit in the stretch"
+    .. " the labels span")
+  mdw.setHeaderStatus({ left = xs(n - 9), right = xs(10) })
+  check(not L._shown and R._shown, "one column more and the left part goes, the right one stays")
+  mdw.setHeaderStatus({ left = xs(5), right = xs(n + 1) })
+  check(not L._shown and not R._shown, "a right part too long on its own goes as well")
+  mdw.setHeaderStatus({ left = xs(n) })
+  check(L._shown and not R._shown, "a left part alone has the whole run")
+  mdw.setHeaderStatus({ left = xs(n + 1) })
+  check(not L._shown, "and goes when it outgrows it")
+  mdw.setHeaderStatus({ left = "<1,2,3>", center = "<4,5,6>", right = "" })
+  check(not L._shown and not C._shown and not R._shown,
+    "colour tags with nothing to read show no label")
+
+  -- The centre part: its text's middle on the middle of the window. Its label
+  -- is symmetric around that point and its style sheet centres the text, so
+  -- the middle lands there whatever width Qt draws the glyphs at.
+  local function near(a, b) return math.abs(a - b) < 1e-6 end
+  local function middle(label) return label._x + label._w / 2 end
+  local function textWidth(s) return mdw.visibleLength(s, "decho") * cw() end
+  -- Where the estimated text starts and ends: what the gaps are kept from.
+  local function textStart(s) return middle(C) - textWidth(s) / 2 end
+  local function textEnd(s) return middle(C) + textWidth(s) / 2 end
+  local function clearOfButtons(label)
+    return label._x >= buttonsEnd() - 1e-6 and label._x + label._w <= WIN_W + 1e-6
+  end
+  local who = left
+  check(select(2, mdw.setHeaderStatus({ center = who, right = right })) == "ok"
+    and C._shown and C._echoed[#C._echoed] == painted(who) and not L._shown and R._shown,
+    "a centre part shows its decho text, spaces kept as typed")
+  check(near(middle(C), WIN_W / 2), "centred on the window, not on the open stretch")
+  check(C._css == mdw.styles.headerStatusCenter and C._css:find("AlignCenter", 1, true)
+    and C._fontSize == cfg.headerMenuFontSize,
+    "its text centred in its label, in the menu font")
+  check(clearOfButtons(C) and C._w >= textWidth(who) + 2 * cfg.headerStatusGap,
+    "the label covers no button and stays on the window, with room for a text wider than estimated")
+  check(near(C._x, buttonsEnd()) or near(C._x + C._w, WIN_W),
+    "it reaches as far as it can on both sides")
+
+  -- A clock tick on the right moves nothing in the centre and does not echo it.
+  local centerEchoes, centerMoves = #C._echoed, C._moves or 0
+  mdw.setHeaderStatus({ center = who, right = "<153,153,153>Connection time: 00:12:55" })
+  check(#C._echoed == centerEchoes and (C._moves or 0) == centerMoves,
+    "a clock tick on the right leaves the centre part alone")
+
+  -- It slides aside just far enough to keep the gap: left of a right part
+  -- that reaches into the middle, right of a left part that does.
+  local long = math.floor(n * 0.6)
+  mdw.setHeaderStatus({ center = who, right = xs(long) })
+  check(C._shown and near(textEnd(who),
+      WIN_W - cfg.menuPaddingLeft - long * cw() - cfg.headerStatusGap)
+    and clearOfButtons(C),
+    "a long right part slides the centre left, a gap short of its text")
+  mdw.setHeaderStatus({ left = xs(long), center = who })
+  check(C._shown and L._shown
+    and near(textStart(who), buttonsEnd() + cfg.headerStatusGap + long * cw() + cfg.headerStatusGap)
+    and clearOfButtons(C),
+    "a long left part slides it right, a gap past its text")
+  mdw.setHeaderStatus({ center = xs(n) })
+  check(C._shown and near(textStart(xs(n)), buttonsEnd() + cfg.headerStatusGap)
+    and clearOfButtons(C) and C._w >= textWidth(xs(n)) + 2 * cfg.headerStatusGap - 1e-6,
+    "a centre too long for the middle keeps the gap after the buttons, and its label clear of"
+    .. " them, still a gap wider than the text on each side")
+
+  -- Fit with all three: the same count, and the centre part goes first, so it
+  -- never stands where a later part went.
+  local a, b = math.floor(n / 3), math.floor(n / 3)
+  local c = n - a - b
+  mdw.setHeaderStatus({ left = xs(a), center = xs(b), right = xs(c) })
+  check(L._shown and C._shown and R._shown,
+    "three parts exactly as long as headerStatusColumns all show")
+  check(textStart(xs(b)) >= buttonsEnd() + cfg.headerStatusGap + a * cw() + cfg.headerStatusGap - 1e-6
+    and textEnd(xs(b)) <= WIN_W - cfg.menuPaddingLeft - c * cw() - cfg.headerStatusGap + 1e-6,
+    "with a gap kept on both sides of the centre")
+  mdw.setHeaderStatus({ left = xs(a), center = xs(b + 1), right = xs(c) })
+  check(L._shown and not C._shown and R._shown, "one column more and the centre part goes first")
+  mdw.setHeaderStatus({ center = xs(b + a + 1), right = xs(c) })
+  check(not C._shown and R._shown, "beside the right part alone, by the same count")
+  mdw.setHeaderStatus({ left = xs(n - 5), center = xs(2), right = xs(10) })
+  check(not L._shown and not C._shown and R._shown,
+    "when the left part goes the centre goes with it, though it would fit in the room the left part leaves")
+  mdw.setHeaderStatus({ center = xs(n) })
+  check(C._shown, "a centre part alone has the whole run")
+  mdw.setHeaderStatus({ center = xs(n + 1) })
+  check(not C._shown, "and goes when it outgrows it")
+
+  -- Every route that moves a button moves the left part with it.
+  mdw.setHeaderStatus({ left = left, right = right })
+  local x0 = L._x
+  mdw.addHeaderMenu({ id = "statusProbe", title = "Probe", items = {} })
+  check(L._x > x0 and L._x == buttonsEnd() + cfg.headerStatusGap,
+    "a game menu added moves the left part along")
+  mdw.addHeaderMenu({ id = "statusProbe", title = "Probe (Muted)", items = {} })
+  check(L._x == buttonsEnd() + cfg.headerStatusGap, "and so does one retitled")
+  mdw.removeHeaderMenu("statusProbe")
+  check(L._x == x0, "and one withdrawn hands the space back")
+  -- A centre part pressed against the buttons keeps its gap from a new one.
+  mdw.setHeaderStatus({ center = xs(n - 10) })
+  mdw.addHeaderMenu({ id = "statusProbe", title = "Probe", items = {} })
+  check(C._shown and near(textStart(xs(n - 10)), buttonsEnd() + cfg.headerStatusGap)
+    and clearOfButtons(C),
+    "and a game menu added pushes a centre part pressed against the buttons along")
+  mdw.removeHeaderMenu("statusProbe")
+  -- A centre short enough to stay on the middle at every width and font
+  -- below, so each re-lay can be checked against the window's middle.
+  local mark = xs(10)
+  mdw.setHeaderStatus({ left = left, center = mark, right = right })
+  local size = cfg.headerMenuFontSize
+  rightEchoes, centerEchoes = #R._echoed, #C._echoed
+  mdw.setMenuFontSize(size + 2)
+  check(spansStretch(L) and spansStretch(R) and near(middle(C), WIN_W / 2),
+    "a menu font change re-lays all three parts after the wider buttons")
+  check(R._fontSize == size + 2 and #R._echoed > rightEchoes
+    and C._fontSize == size + 2 and #C._echoed > centerEchoes,
+    "and echoes them again at the new size, which decho on a label needs")
+  mdw.setMenuFontSize(size)
+  -- A restyle re-applies the face and re-echoes, like the buttons beside it.
+  L._css, C._css = "stale", "stale"
+  leftEchoes, centerEchoes = #L._echoed, #C._echoed
+  mdw.applyThemeStyles()
+  check(L._css == mdw.styles.headerStatusLeft and #L._echoed == leftEchoes + 1
+    and C._css == mdw.styles.headerStatusCenter and #C._echoed == centerEchoes + 1,
+    "a theme restyle re-applies the style sheet and re-echoes the text")
+
+  -- A narrower window: the right part keeps to the edge, and the centre and
+  -- left parts go once they no longer fit beside the buttons. A window just
+  -- narrower keeps all three, the centre on its new middle.
+  WIN_W = 1400
+  raiseEvent("sysWindowResizeEvent")
+  check(L._shown and C._shown and R._shown and near(middle(C), WIN_W / 2) and clearOfButtons(C)
+    and spansStretch(R),
+    "a narrower window moves the centre part to its new middle")
+  -- Narrow enough that the left and right parts (35 and 25 columns) no
+  -- longer fit side by side after the gear, while the right one alone does.
+  WIN_W = 450
+  raiseEvent("sysWindowResizeEvent")
+  check(not L._shown and not C._shown and R._shown and spansStretch(R),
+    "a narrow window sheds the centre and left parts, and the right one still ends at the edge")
+  WIN_W = 1600
+  raiseEvent("sysWindowResizeEvent")
+  check(L._shown and L._x == x0 and C._shown and near(middle(C), WIN_W / 2)
+    and spansStretch(L) and spansStretch(R),
+    "and widening it brings them back")
+
+  -- Text, not a control: a click on it closes menus like a click on the pane.
+  mdw.toggleMenu("theme")
+  fire("MDW_HeaderStatusLeft", "click")
+  check(not mdw.menus.theme and not mdw.menus.admin,
+    "a click on the status closes an open menu and the gear behind it, as the header does")
+  mdw.toggleMenu("theme")
+  fire("MDW_HeaderStatusCenter", "click")
+  check(not mdw.menus.theme and not mdw.menus.admin, "the centre part too")
+  check(select(2, mdw.setHeaderStatus(nil)) == "ok" and not L._shown and not C._shown
+    and not R._shown and mdw.headerStatus.left == nil and mdw.headerStatus.center == nil
+    and mdw.headerStatus.right == nil,
+    "nil clears all three parts")
+end
+
+-- 2f. The gear's flyouts. Sidebars, Widgets, Font Size and Theme are the top
+-- rows of the gear's dropdown, each marked with a ">" and opening its menu as
+-- a flyout to the right of the dropdown, its top level with the row. The gear
+-- stays open behind a flyout; every other top-level menu closes both, and
+-- every route that closes the Theme flyout ends its hover preview.
+do
+  local cfg = mdw.config
+  local KEYS = { "sidebars", "widgets", "layout", "theme" }
+  local TEXT = { sidebars = "Sidebars", widgets = "Widgets", layout = "Font Size", theme = "Theme" }
+  local BG = { sidebars = "MDW_SidebarsMenuBg", widgets = "MDW_WidgetsMenuBg",
+    layout = "MDW_LayoutMenuBg", theme = "MDW_ThemeMenuBg" }
+  local function row(key) return "MDW_AdminMenu_Sub_" .. key end
+  local function gear() return H.labels["MDW_AdminMenuBg"] end
+  local function lastEcho(name)
+    local l = H.labels[name]
+    return l and l._echoed[#l._echoed] or ""
+  end
+  local function painted(key, color)
+    return lastEcho(row(key)) == "<" .. color .. ">" .. TEXT[key]
+      and lastEcho(row(key) .. "_Arrow") == "<" .. color .. ">>"
+  end
+  local function nothingOpen()
+    for _, def in ipairs(mdw.menuDefs) do
+      if mdw.menus[def.key] then return false end
+    end
+    return H.labels["MDW_MenuOverlay"] == nil
+  end
+  -- The gear open, with the flyout `key` beside it (nil for none), and no
+  -- other menu.
+  local function onlyOpen(key)
+    for _, def in ipairs(mdw.menuDefs) do
+      local want = def.key == "admin" or def.key == key
+      if (mdw.menus[def.key] and true or false) ~= want then return false end
+    end
+    return H.labels["MDW_MenuOverlay"] ~= nil
+  end
+  -- Past the gear dropdown's right edge, less the border the two share, and
+  -- level with the row that opened it.
+  local function besideRow(key)
+    local g, b, r = gear(), H.labels[BG[key]], H.labels[row(key)]
+    return b._x == g._x + g._w - 2 and b._y == r._y
+  end
+  local function lastRaised(name, from)
+    local at
+    for i = from + 1, #H.raised do
+      if H.raised[i] == name then at = i end
+    end
+    return at
+  end
+
+  check(nothingOpen(), "every menu starts closed")
+  fire("MDW_AdminButton", "click")
+  check(onlyOpen(nil), "a click on the gear opens its dropdown alone")
+  local order = { row("sidebars"), row("widgets"), row("layout"), row("theme"),
+    "MDW_AdminMenu_SubSep", "MDW_AdminMenu_Rebuild", "MDW_AdminMenu_Uninstall" }
+  local inOrder = true
+  for i = 2, #order do
+    if H.labels[order[i - 1]]._y >= H.labels[order[i]]._y then inOrder = false end
+  end
+  check(inOrder and #mdw.adminMenuLabels == #order + 4,
+    "top to bottom: Sidebars, Widgets, Font Size, Theme, a divider, Rebuild UI, Uninstall")
+  for _, key in ipairs(KEYS) do
+    local r, a = H.labels[row(key)], H.labels[row(key) .. "_Arrow"]
+    local through = H.clickthrough[row(key) .. "_Arrow"]
+    check(painted(key, cfg.menuTextColor), "the " .. TEXT[key] .. " row shows its name and a >")
+    check(a._x == r._x and a._y == r._y and a._w == r._w and a._h == r._h
+      and a._css == mdw.styles.menuItemArrow and a._css:find("AlignRight", 1, true) ~= nil
+      and a._fontSize == cfg.headerMenuFontSize,
+      "its > is a label on the row's own rectangle, aligned to the right edge")
+    check(through ~= nil and through.css == nil,
+      "and lets clicks through to the row, its style sheet set after the clickthrough")
+  end
+
+  -- Each row opens its flyout beside it, lit, and raised over the gear.
+  for _, key in ipairs(KEYS) do
+    local mark = #H.raised
+    fire(row(key), "click")
+    check(onlyOpen(key) and besideRow(key),
+      "the " .. TEXT[key] .. " row opens its flyout beside it, switching from any other")
+    local othersUnlit = true
+    for _, other in ipairs(KEYS) do
+      if other ~= key and not painted(other, cfg.menuTextColor) then othersUnlit = false end
+    end
+    check(painted(key, cfg.menuHighlightColor) and othersUnlit,
+      "its row is lit while the flyout is open, and only its row")
+    local flyAt, gearAt = lastRaised(BG[key], mark), lastRaised("MDW_AdminMenu_Uninstall", mark)
+    check(flyAt and gearAt and flyAt > gearAt, "the flyout is raised over the gear's dropdown")
+  end
+  fire(row("theme"), "click")
+  check(onlyOpen(nil) and painted("theme", cfg.menuTextColor),
+    "the open flyout's row again closes the flyout, leaving the gear open and the row unlit")
+  fire(row("widgets"), "click")
+  fire("MDW_AdminButton", "click")
+  check(nothingOpen(), "the gear closes itself and the open flyout")
+
+  -- The same rules from a script.
+  mdw.showMenu("sidebars")
+  check(onlyOpen("sidebars") and besideRow("sidebars"),
+    "showMenu on a flyout opens the gear with it, beside its row")
+  mdw.showMenu("theme")
+  check(onlyOpen("theme") and besideRow("theme"), "and on another one switches the flyout")
+  mdw.hideMenu("theme")
+  check(onlyOpen(nil), "hideMenu on a flyout closes it alone")
+  mdw.toggleMenu("layout")
+  check(onlyOpen("layout") and besideRow("layout"), "toggleMenu on a closed flyout opens it")
+  mdw.toggleMenu("layout")
+  check(onlyOpen(nil), "and on an open one closes it alone")
+  mdw.hideMenu("admin")
+  check(nothingOpen(), "hideMenu on the gear closes its flyout too")
+
+  -- Click-away: a click on either card closes nothing, one beside them both.
+  mdw.toggleMenu("theme")
+  local function clickAway(x, y)
+    local ov = H.labels["MDW_MenuOverlay"]
+    fire("MDW_MenuOverlay", "click", { x = x - ov:get_x(), y = y - ov:get_y() })
+  end
+  local fly = H.labels["MDW_ThemeMenuBg"]
+  clickAway(fly._x + 5, fly._y + fly._h - 5)
+  check(onlyOpen("theme"), "a click inside the flyout closes nothing")
+  clickAway(gear()._x + 5, gear()._y + gear()._h - 5)
+  check(onlyOpen("theme"), "nor one inside the gear's dropdown")
+  clickAway(WIN_W - 50, WIN_H - 50)
+  check(nothingOpen(), "a click outside both closes them both")
+
+  -- Parent and child against the other top-level menus, both ways.
+  mdw.addHeaderMenu({ id = "flyProbe", title = "Probe",
+    items = { { label = "Row", onClick = function() end } } })
+  mdw.toggleMenu("widgets")
+  fire("MDW_GameMenu_flyProbe_Button", "click")
+  check(mdw.menus.gameMenu_flyProbe and not mdw.menus.admin and not mdw.menus.widgets,
+    "a game menu opening closes the gear and its flyout")
+  fire("MDW_AdminButton", "click")
+  check(onlyOpen(nil), "the gear opening closes the game menu")
+  fire("MDW_GameMenu_flyProbe_Button", "click")
+  mdw.toggleMenu("layout")
+  check(onlyOpen("layout"), "a flyout opened from a script closes the game menu and opens the gear")
+  mdw.showContextMenu("ctx", { { label = "One", onClick = function() end } }, 900, 400)
+  check(mdw.menus.context and not mdw.menus.admin and not mdw.menus.layout,
+    "a context menu closes the gear and its flyout")
+  fire("MDW_AdminButton", "click")
+  check(onlyOpen(nil) and H.labels["MDW_ContextMenuBg"] == nil, "the gear opening closes the context menu")
+  mdw.showContextMenu("ctx", { { label = "One", onClick = function() end } }, 900, 400)
+  mdw.toggleMenu("sidebars")
+  check(onlyOpen("sidebars"), "and so does a flyout opened from a script")
+  mdw.closeAllMenus()
+
+  -- A game's own gear row acts as before: it runs and closes everything.
+  local ran = 0
+  mdw.addMenuItem({ id = "flyRow", label = "Probe Row", onClick = function() ran = ran + 1 end })
+  fire("MDW_AdminButton", "click")
+  fire(row("sidebars"), "click")
+  fire("MDW_AdminMenu_Game1", "click")
+  check(ran == 1 and nothingOpen(), "a game row runs and closes the gear and the open flyout")
+  mdw.removeMenuItem("flyRow")
+
+  -- A game declaring or withdrawing a header menu with the gear open.
+  fire("MDW_AdminButton", "click")
+  fire(row("theme"), "click")
+  local mark = #H.raised
+  mdw.addHeaderMenu({ id = "flyLate", title = "Late", items = {} })
+  check(onlyOpen("theme") and besideRow("theme") and H.labels["MDW_GameMenu_flyLate_Button"] ~= nil,
+    "a game menu declared with the gear open leaves the gear and its flyout where they are")
+  check(lastRaised("MDW_AdminMenuBg", mark) and lastRaised(BG.theme, mark),
+    "and raises them back over its new button, which stands where the gear reaches into the header")
+  mdw.removeHeaderMenu("flyLate")
+  check(onlyOpen("theme") and besideRow("theme") and H.labels["MDW_GameMenu_flyLate_Button"] == nil,
+    "and so does one withdrawn")
+  mdw.closeAllMenus()
+
+  -- The Theme flyout's hover preview recolours the gear open behind it, and
+  -- ends by every route that closes the flyout. The themes share the menu
+  -- background and differ in the highlight, which the lit Theme row shows.
+  local current = cfg.theme
+  local other
+  for _, name in ipairs(mdw.getThemeNames()) do
+    if name ~= current and not other then other = name end
+  end
+  local committedHighlight = cfg.menuHighlightColor
+  -- Every submenu row painted in the colours now in effect: lit while its
+  -- flyout is open, plain otherwise.
+  local function rowsPainted()
+    for _, key in ipairs(KEYS) do
+      if not painted(key, mdw.menus[key] and cfg.menuHighlightColor or cfg.menuTextColor) then
+        return false
+      end
+    end
+    return true
+  end
+  local function hoverPreview()
+    mdw.closeAllMenus()
+    fire("MDW_AdminButton", "click")
+    fire(row("theme"), "click")
+    -- Marked stale, so only a restyle can put the face back.
+    gear()._css = "stale"
+    fire("MDW_ThemeMenu_" .. other, "enter")
+    return mdw._previewTheme == other and mdw._hoveredTheme == other
+  end
+  check(hoverPreview() and gear()._css == mdw.styles.menuBackground
+    and cfg.menuHighlightColor ~= committedHighlight and painted("theme", cfg.menuHighlightColor),
+    "a hovered theme restyles the gear's dropdown behind the flyout, its lit row in the preview's"
+    .. " highlight")
+  local routes = {
+    { "a second click on the Theme row", true, function() fire(row("theme"), "click") end },
+    { "a click on another submenu row", true, function() fire(row("sidebars"), "click") end },
+    { "the first click on Uninstall", true, function() fire("MDW_AdminMenu_Uninstall", "click") end },
+    { "a click on the gear", false, function() fire("MDW_AdminButton", "click") end },
+    { "a click away", false, function() clickAway(WIN_W - 50, WIN_H - 50) end },
+    { "a game menu opening", false, function() fire("MDW_GameMenu_flyProbe_Button", "click") end },
+    { "a context menu opening", false, function()
+      mdw.showContextMenu(nil, { { label = "One", onClick = function() end } }, 900, 400)
+    end },
+    { "a click on the header", false, function() fire("MDW_HeaderPane", "click") end },
+    { "hideMenu on the gear", false, function() mdw.hideMenu("admin") end },
+  }
+  for _, route in ipairs(routes) do
+    local name, gearStays, act = route[1], route[2], route[3]
+    local previewing = hoverPreview()
+    act()
+    check(previewing and not mdw.menus.theme and mdw._previewTheme == nil and mdw._hoveredTheme == nil
+      and cfg.theme == current and cfg.menuHighlightColor == committedHighlight
+      and (mdw.menus.admin and true or false) == gearStays and (not gearStays or rowsPainted()),
+      name .. " closes the Theme flyout and ends the preview"
+      .. (gearStays and ", the gear staying open in the committed colours" or ", the gear closing too"))
+  end
+  mdw.closeAllMenus()
+
+  -- Choosing a theme in the flyout restyles the gear behind it in place.
+  fire("MDW_AdminButton", "click")
+  local gearBg = gear()
+  fire(row("theme"), "click")
+  gearBg._css = "stale"
+  fire("MDW_ThemeMenu_" .. other, "click")
+  check(cfg.theme == other and onlyOpen("theme") and gear() == gearBg
+    and gearBg._css == mdw.styles.menuBackground and cfg.menuHighlightColor ~= committedHighlight
+    and rowsPainted(),
+    "a theme chosen in the flyout restyles the open gear in place, its row lit in the new highlight")
+  mdw.setTheme(current)
+  mdw.closeAllMenus()
+
+  -- Uninstall: still the bottom row, and still two clicks.
+  fire("MDW_AdminButton", "click")
+  local lowest = 0
+  for _, label in ipairs(mdw.adminMenuLabels) do lowest = math.max(lowest, label._y) end
+  check(H.labels["MDW_AdminMenu_Uninstall"]._y == lowest, "Uninstall is the gear's last row")
+  fire(row("layout"), "click")
+  fire("MDW_AdminMenu_Uninstall", "click")
+  check(mdw._uninstallArmed and mdw.isSetUp and onlyOpen(nil)
+    and lastEcho("MDW_AdminMenu_Uninstall") == "<220,70,70>Click again to confirm",
+    "its first click arms it and closes the flyout, the gear staying open for the second")
+  mdw.closeAllMenus()
+  check(not mdw._uninstallArmed, "closing the gear disarms it")
+
+  -- A small window: the flyout is shifted as a whole to stay on it.
+  WIN_W, WIN_H = 330, 200
+  fire("MDW_AdminButton", "click")
+  fire(row("layout"), "click")
+  fly = H.labels["MDW_LayoutMenuBg"]
+  local g, r = gear(), H.labels[row("layout")]
+  check(fly._x == math.max(0, math.min(g._x + g._w - 2, WIN_W - fly._w - cfg.menuPaddingLeft))
+    and fly._y == math.max(0, math.min(r._y, WIN_H - fly._h - cfg.menuPaddingLeft))
+    and fly._x < g._x + g._w - 2 and fly._y < r._y,
+    "a flyout too big for the window beside its row is shifted left and up onto it")
+  local first = H.labels["MDW_LM_MenuFont_Label"]
+  check(first._x == fly._x + 10 and first._y == fly._y + cfg.menuPadding,
+    "its rows moved with it")
+  mdw.closeAllMenus()
+  WIN_W, WIN_H = 1600, 900
+
+  mdw.removeHeaderMenu("flyProbe")
+end
 
 -- 3. Themes incl. hover preview
 mdw.setTheme("ruby")
@@ -1752,6 +2311,55 @@ check(H.borders.top == cfgB.headerHeight
   and H.borders.bottom == cfgB.promptBarHeight + cfgB.dockGap,
   "borders back to chrome-only after removal")
 
+-- 7g2. A bar sized in LINES: its height is rows of the content font, its
+-- console sits on the whole block, and both follow a live family change. A
+-- pixel height centres one line, so a second row needed three line boxes of
+-- strip, and it never changed with the font at all.
+;(function()
+  local metric = calcFontSize
+  -- The stub measures every family alike; a taller one shows the refit.
+  calcFontSize = function(size, family)
+    if family == "Fira Code" then return size * 0.6, size * 1.5 end
+    return metric(size, family)
+  end
+  local lineBox = mdw.charHeightEstimate(cfgB.contentFontSize)
+  local two = mdw.createBar({ name = "TwoRows", edge = "top", console = true, lines = 2,
+    height = 99 })
+  check(two.height == math.ceil(2 * lineBox) + 2 * cfgB.barTextPadding
+    and two.height == mdw.barHeightForLines(2),
+    "two rows of the content font plus the padding, whatever height says")
+  check(H.borders.top == cfgB.headerHeight + two.height, "and that is the strip it reserves")
+  local seat = math.floor((two.height - 2 * lineBox) / 2)
+  check(two.console._y == seat and two.console._h >= 2 * lineBox,
+    "its console is seated on the two rows, and both fit")
+
+  -- Hidden at creation: a bar shown later must reserve what the font needs
+  -- THEN, not what it needed when the bar was made.
+  local held = mdw.createBar({ name = "HeldRows", edge = "top", console = true, lines = 1,
+    visible = false })
+  check(H.borders.top == cfgB.headerHeight + two.height, "a hidden bar reserves nothing")
+
+  mdw.setFontFamily("Fira Code")
+  local taller = mdw.charHeightEstimate(cfgB.contentFontSize)
+  check(taller > lineBox and two.height == math.ceil(2 * taller) + 2 * cfgB.barTextPadding,
+    "a live family change with a taller line box regrows the bar")
+  check(H.borders.top == cfgB.headerHeight + two.height, "and the border follows it")
+  check(two.console._h >= 2 * taller, "both rows still fit")
+  mdw.setBarVisible("HeldRows", true)
+  check(held.height == mdw.barHeightForLines(1)
+    and H.borders.top == cfgB.headerHeight + two.height + held.height,
+    "a hidden bar is refitted too, and shows at the new font's height")
+
+  mdw.removeBar("HeldRows")
+  mdw.removeBar("TwoRows")
+  mdw.setFontFamily("Bitstream Vera Sans Mono")
+  calcFontSize = metric
+  -- Measured with the stand-in metric above; the cache keys on the family,
+  -- so the later family checks must not inherit it.
+  mdw._charHeightCache, mdw._charWidthCache = {}, {}
+  check(H.borders.top == cfgB.headerHeight, "borders back to chrome-only")
+end)()
+
 -- 7h. Ownership: creations inside an onReady callback carry its key, and a
 -- registered game package's uninstall reaps exactly that owner's things.
 REAP_RUNS = 0
@@ -1763,6 +2371,7 @@ mdw.onReady["ReapGame"] = function()
   mdw.registerHandler("someEvent", "reapHandler", function() end)
   mdw.addMenuItem({ id = "reapRow", label = "Reap Row", onClick = function() end })
   mdw.addHeaderMenu({ id = "reapMenu", title = "Reap", items = {} })
+  mdw.setHeaderStatus({ center = "<1,2,3>Reap who", right = "<1,2,3>Reap clock 0" })
 end
 mdw.gamePackages["ReapGameUI"] = "ReapGame" -- value = owner key (differs from package name)
 mdw.runReadyCallbacks("ReapGame")
@@ -1777,6 +2386,12 @@ check(mdw.gameMenu[1] and mdw.gameMenu[1].owner == "ReapGame", "gear-menu row st
 check(mdw.gameHeaderMenus[1] and mdw.gameHeaderMenus[1].owner == "ReapGame",
   "header menu stamped")
 check(H.labels["MDW_GameMenu_reapMenu_Button"] ~= nil, "and its button is on the bar")
+check(mdw.headerStatus.owner == "ReapGame", "header status stamped")
+-- The clock ticks from a timer, outside onReady: the stamp must stay.
+mdw.setHeaderStatus({ center = "<1,2,3>Reap who", right = "<1,2,3>Reap clock 1" })
+check(mdw.headerStatus.owner == "ReapGame" and H.labels["MDW_HeaderStatusRight"]._shown
+  and H.labels["MDW_HeaderStatusCenter"]._shown,
+  "and keeps it when re-declared lazily")
 raiseEvent("sysUninstallPackage", "ReapGameUI")
 check(mdw.widgets["ReapWidget"] == nil, "owned widget reaped on game uninstall")
 check(mdw.bars["ReapBar"] == nil and H.labels["MDW_Bar_ReapBar_Bg"] == nil, "owned bar reaped")
@@ -1785,6 +2400,13 @@ check(mdw.handlers["MDW_reapHandler"] == nil, "owned handler reaped")
 check(#mdw.gameMenu == 0, "owned gear-menu row reaped")
 check(#mdw.gameHeaderMenus == 0 and H.labels["MDW_GameMenu_reapMenu_Button"] == nil,
   "owned header menu reaped, button and all")
+check(mdw.headerStatus.right == nil and mdw.headerStatus.center == nil
+  and mdw.headerStatus.owner == nil
+  and not H.labels["MDW_HeaderStatusRight"]._shown and not H.labels["MDW_HeaderStatusCenter"]._shown,
+  "owned header status withdrawn, centre part and all")
+check(H.labels["MDW_HeaderStatusRight"] ~= nil and mdw.headerStatusLabels.right ~= nil
+  and H.labels["MDW_HeaderStatusCenter"] ~= nil and mdw.headerStatusLabels.center ~= nil,
+  "but its labels are MDW's own and stay for the next game")
 check(mdw.onReady["ReapGame"] == nil, "owner's onReady registration removed")
 check(mdw.gamePackages["ReapGameUI"] == nil, "co-removal entry consumed by the reap")
 check(mdw.widgets["Items"] ~= nil, "other consumers' widgets untouched by the reap")
@@ -2096,11 +2718,32 @@ mdw.saveLayout()
 -- A declared header menu outlives the teardown the way onReady does, and the
 -- rebuilt bar carries its button again without the package re-declaring.
 mdw.addHeaderMenu({ id = "update", title = "Update", items = {} })
+-- So does a declared header status, and one declared while there is no
+-- header at all is kept for the header that comes.
+mdw.setHeaderStatus({ center = "<1,2,3>who before", right = "<1,2,3>before teardown" })
+-- And the gear open with its Theme flyout beside it, a theme previewed.
+mdw.toggleMenu("theme")
+fire("MDW_ThemeMenu_slate", "enter")
 mdw.teardown()
 check(not mdw.isSetUp, "teardown completes")
+check(not mdw.menus.admin and not mdw.menus.theme and mdw._previewTheme == nil
+  and H.labels["MDW_AdminMenuBg"] == nil and H.labels["MDW_AdminMenu_Sub_theme"] == nil
+  and H.labels["MDW_AdminMenu_Sub_theme_Arrow"] == nil and H.labels["MDW_ThemeMenuBg"] == nil
+  and H.labels["MDW_MenuOverlay"] == nil and next(mdw.adminMenuRows) == nil,
+  "teardown with a flyout open closes it and the gear, frees both and ends the preview")
 check(H.labels["MDW_GameMenu_update_Button"] == nil
   and mdw.headerMenus()[1].id == "update",
   "teardown frees a game menu's button but keeps the declaration")
+check(mdw.headerStatusLabels == nil and H.labels["MDW_HeaderStatusRight"] == nil
+  and H.labels["MDW_HeaderStatusCenter"] == nil
+  and mdw.headerStatus.right == "<1,2,3>before teardown"
+  and mdw.headerStatus.center == "<1,2,3>who before",
+  "teardown frees the status labels but keeps the declared text")
+check(mdw.headerStatusColumns() == 0, "no header, no columns")
+check(mdw.setHeaderStatus({ center = "<1,2,3>who between", right = "<1,2,3>between builds" })
+  and mdw.headerStatus.right == "<1,2,3>between builds"
+  and mdw.headerStatus.center == "<1,2,3>who between",
+  "a status declared with no header is stored")
 check(TEARDOWN_RUNS == 1, "seeded onTeardown callback ran (past the broken one)")
 mdw.gameSettings = {} -- as after a Mudlet restart: only the file remembers
 dofile(SRC .. "MDW_Examples.lua") -- scripts re-run on a real reinstall
@@ -2111,6 +2754,12 @@ check(mdw.gameSettings.TestGame and mdw.gameSettings.TestGame.promptBar.worth ==
 check(mdw.isSetUp, "second setup (layout restore) completes")
 check(H.labels["MDW_GameMenu_update_Button"] ~= nil,
   "and the rebuild puts it back on the bar")
+check(H.labels["MDW_HeaderStatusRight"]._shown
+  and H.labels["MDW_HeaderStatusRight"]._echoed[1] == "<1,2,3>between&nbsp;builds"
+  and H.labels["MDW_HeaderStatusCenter"]._shown
+  and H.labels["MDW_HeaderStatusCenter"]._echoed[1] == "<1,2,3>who&nbsp;between",
+  "and the rebuilt header paints the status declared in between")
+mdw.setHeaderStatus(nil)
 mdw.removeHeaderMenu("update")
 check(mdw.widgets["Comm"] ~= nil and mdw.widgets["Comm"].stackId ~= nil,
   "Comm restored into a group from saved layout")
@@ -2122,6 +2771,28 @@ check(mdw.widgets["PreWidget"] ~= nil and mdw.widgets["LateWidget"] ~= nil,
 check(mdw.widgets[mdw.widgets["LateWidget"].stackId].container:get_x() == 517
   and mdw.widgets[mdw.widgets["LateWidget"].stackId].container:get_y() == 233,
   "a floating group comes back at the position it was saved at")
+
+-- Rebuild UI from the gear's row with a flyout open and a theme previewed:
+-- the menus close first, so the preview ends and no flyout outlives the UI
+-- it hangs off, and the rebuilt gear places its flyouts beside it again.
+do
+  mdw.toggleMenu("theme")
+  fire("MDW_ThemeMenu_slate", "enter")
+  local gearBefore = H.labels["MDW_AdminMenuBg"]
+  fire("MDW_AdminMenu_Rebuild", "click")
+  flushTimers()
+  check(mdw.isSetUp and not mdw.menus.admin and not mdw.menus.theme and mdw._previewTheme == nil
+    and mdw.config.theme == "ruby" and H.labels["MDW_MenuOverlay"] == nil
+    and H.labels["MDW_AdminMenuBg"] == nil and gearBefore._deleted,
+    "Rebuild UI with the Theme flyout open closes it and the gear, then builds the UI again")
+  -- Widgets is built with the header, before the gear has a row for it.
+  mdw.toggleMenu("widgets")
+  local g, b = H.labels["MDW_AdminMenuBg"], H.labels["MDW_WidgetsMenuBg"]
+  check(mdw.menus.admin and mdw.menus.widgets and b._x == g._x + g._w - 2
+    and b._y == H.labels["MDW_AdminMenu_Sub_widgets"]._y,
+    "and the rebuilt gear opens the prebuilt Widgets flyout beside its row")
+  mdw.closeAllMenus()
+end
 
 -- 9b. Examples toggled off while the layout file still records them: the
 -- saved home groups have no living members, so they must NOT restore as
@@ -3213,7 +3884,13 @@ check(H.windowFont.main == "Fira Code", "the main console follows the family whi
 -- full uninstall, and anything uninstalled earlier in the suite is irrelevant
 -- to it.
 local uninstallsBeforeFull = #UNINSTALLED
-mdw.uninstall()
+-- Through the gear's Uninstall row, from a flyout: two clicks.
+mdw.toggleMenu("sidebars")
+fire("MDW_AdminMenu_Uninstall", "click")
+check(mdw.isSetUp and #UNINSTALLED == uninstallsBeforeFull and mdw._uninstallArmed
+  and mdw.menus.admin and not mdw.menus.sidebars,
+  "the first click on the gear's Uninstall row arms it and uninstalls nothing")
+fire("MDW_AdminMenu_Uninstall", "click")
 check(H.windowFont.main == "Bitstream Vera Sans Mono",
   "uninstall restores the player's own main console font")
 check(not mdw.isSetUp, "uninstall tears down")

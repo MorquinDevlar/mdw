@@ -138,6 +138,10 @@ mdw.config = {
   headerHeight = 30,    -- Height of top header bar
   promptBarHeight = 30, -- Height of bottom prompt bar
   barHeight = 24,       -- Default height for chrome bars (mdw.createBar)
+  -- Px above and below the text of a chrome bar sized in lines (createBar's
+  -- `lines`), whose height is that many line boxes of the content font plus
+  -- this twice (mdw.barHeightForLines).
+  barTextPadding = 3,
   minPromptBarHeight = 25, -- Minimum prompt bar height when resizing
   -- Multi-line prompt handling. Mudlet's "prompt" trigger only fires on the final
   -- (GA) line; earlier prompt lines are indistinguishable from normal output at the
@@ -238,6 +242,9 @@ mdw.config = {
   menuPadding = 8,         -- Vertical padding inside dropdown menus
   menuPaddingLeft = 10,    -- Left padding for menu items (px)
   headerButtonPadding = 12,  -- Right-side padding for header menu buttons
+  -- Px between the last header menu button and a game's header status text
+  -- (mdw.setHeaderStatus), and the least kept between any two of its parts.
+  headerStatusGap = 16,
   menuWidth = 150,         -- Width of dropdown menus
   menuOverlap = 4,         -- Overlap between menu and header button border
   contextMenuTitleMax = 40, -- Longest context-menu title before "..." truncation (chars)
@@ -544,7 +551,7 @@ mdw.barOrder = {}
 mdw.gameMenu = mdw.gameMenu or {}
 
 -- Header dropdowns game packages contribute, in declaration order: a menu of
--- the game's own next to Font Size and Theme, where a gear row would not do
+-- the game's own in the header after the gear, where a gear row would not do
 -- (a mode switch belongs in a menu of modes, not in MDW's admin dropdown).
 -- Declared through mdw.addHeaderMenu, on the same terms as the gear rows -
 -- owner-stamped, reaped by mdw.cleanupGame, re-declared from onReady on every
@@ -552,6 +559,14 @@ mdw.gameMenu = mdw.gameMenu or {}
 -- registry that DRIVES the menus (mdw.menuDefs) does not, so createHeaderMenus
 -- re-attaches these to it.
 mdw.gameHeaderMenus = mdw.gameHeaderMenus or {}
+
+-- A game package's status text in the header bar (mdw.setHeaderStatus):
+-- { left, center, right, owner }. A DECLARATION on the same terms as
+-- mdw.gameHeaderMenus - owner-stamped, reaped by mdw.cleanupGame, surviving
+-- teardown and script re-runs - so each build's header paints it again
+-- before the package's onReady has re-declared it. The three labels that show
+-- it are MDW's own chrome, built with the header (mdw.headerStatusLabels).
+mdw.headerStatus = mdw.headerStatus or {}
 
 -- Live prompt-bar gauges: id -> Geyser.Gauge. Rebuilt from
 -- mdw.promptGaugeDefs, which is deliberately NOT reset here - like

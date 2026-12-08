@@ -86,6 +86,35 @@ function mdw.createHeader(winW)
   setLabelClickCallback("MDW_HeaderSeparator", function()
     if mdw.closeAllMenus then mdw.closeAllMenus() end
   end)
+
+  -- The three labels a game's header status is shown in (mdw.setHeaderStatus).
+  -- Built here, with the pane and before any onReady runs, so they carry no
+  -- consumer's ownership stamp: cleanupGame withdraws a game's TEXT, never
+  -- these, and the next declaration reuses them. Hidden until there is text;
+  -- mdw.layoutHeaderStatus places them, from the declaration that survived
+  -- the last teardown when there is one.
+  mdw.headerStatusLabels = {}
+  for _, side in ipairs({ "Left", "Center", "Right" }) do
+    local name = "MDW_HeaderStatus" .. side
+    local label = mdw.trackElement(Geyser.Label:new({
+      name = name,
+      x = 0,
+      y = 0,
+      width = 10,
+      height = cfg.headerHeight - cfg.separatorHeight,
+    }, mdw.headerPane))
+    -- Each part its own face, which carries its alignment.
+    label._mdwStyle = "headerStatus" .. side
+    label:setStyleSheet(mdw.styles[label._mdwStyle])
+    label:setFontSize(cfg.headerMenuFontSize)
+    label:hide()
+    label._mdwShown = false
+    -- Text, not a control: a click on it is a click on the header.
+    setLabelClickCallback(name, function()
+      if mdw.closeAllMenus then mdw.closeAllMenus() end
+    end)
+    mdw.headerStatusLabels[side:lower()] = label
+  end
 end
 
 function mdw.createPromptBar(winW)
@@ -425,15 +454,26 @@ end
 
 --- Sit a bar's console so its text is vertically centered in the strip. A
 -- MiniConsole paints from its top edge, so a one-line chrome bar would
--- otherwise hug its top with all the slack below. The console keeps the
--- space beneath the padding, so a bar rendering more lines still shows them.
+-- otherwise hug its top with all the slack below. The block centered is the
+-- bar's `lines` rows, one when it has none. The console keeps the space
+-- beneath the padding, so a bar rendering more lines still shows them.
 local function centerBarConsole(bar)
   if not bar.console then return end
   local cfg = mdw.config
-  local pad = math.max(0,
-    math.floor((bar.height - mdw.charHeightEstimate(cfg.contentFontSize)) / 2))
+  local block = (bar.lines or 1) * mdw.charHeightEstimate(cfg.contentFontSize)
+  local pad = math.max(0, math.floor((bar.height - block) / 2))
   bar.console:move(cfg.contentPaddingLeft, pad)
   bar.console:resize(nil, math.max(1, bar.height - pad))
+end
+
+--- The height of a chrome bar sized in lines (createBar's `lines`): that many
+-- line boxes of the content font, measured as every widget console is, plus
+-- barTextPadding above and below the block.
+function mdw.barHeightForLines(lines)
+  local cfg = mdw.config
+  lines = math.max(1, math.floor(tonumber(lines) or 1))
+  return math.ceil(lines * mdw.charHeightEstimate(cfg.contentFontSize))
+    + 2 * (cfg.barTextPadding or 0)
 end
 
 --- Total height of the visible bars on one edge ("top"/"bottom").
@@ -454,6 +494,24 @@ end
 -- itself is re-laid: window resize, sidebar toggles, prompt-height changes.
 function mdw.layoutBars()
   local cfg = mdw.config
+  -- A bar sized in lines follows the font. The content size only changes in
+  -- a setup, which builds every bar anew, but the family changes live
+  -- (mdw.setFontFamily, a font that registers after the setup, a package that
+  -- ships one coming or going) and its line box with it - and every family
+  -- change ends in this pass. The borders move only when a shown bar's
+  -- height did; a hidden one is kept current for the moment it is shown.
+  local regrown = false
+  for _, name in ipairs(mdw.barOrder or {}) do
+    local bar = mdw.bars[name]
+    if bar and bar.lines then
+      local height = mdw.barHeightForLines(bar.lines)
+      if height ~= bar.height then
+        bar.height = height
+        regrown = regrown or bar.visible ~= false
+      end
+    end
+  end
+  if regrown then mdw.applyBorders() end
   local winW = getMainWindowSize()
   local leftW = mdw.visibility.leftSidebar and cfg.leftDockWidth or 0
   local rightW = mdw.visibility.rightSidebar and cfg.rightDockWidth or 0
@@ -506,7 +564,10 @@ function mdw.layoutBars()
 end
 
 --- Create a chrome bar. opts: name (required); edge "top"/"bottom" (default
--- "bottom"); height (default cfg.barHeight); console = true for a
+-- "bottom"); height (default cfg.barHeight); lines = n instead of a height
+-- for a bar sized to n rows of content text (mdw.barHeightForLines), whose
+-- height then follows the font on every layout pass and whose console is
+-- seated on the block of n rows; console = true for a
 -- MiniConsole inside (otherwise the bar is just its background label); css
 -- for a custom background stylesheet (set it and theme changes leave the
 -- bar alone; omit it for the theme's widget background); visible = false to
@@ -529,11 +590,15 @@ function mdw.createBar(opts)
     return mdw.bars[name]
   end
   local cfg = mdw.config
+  -- Whole rows only; anything else is a bar sized in pixels, as before.
+  local lines = tonumber(opts.lines)
+  lines = (lines and lines >= 1) and math.floor(lines) or nil
 
   local bar = {
     name = name,
     edge = opts.edge == "top" and "top" or "bottom",
-    height = opts.height or cfg.barHeight,
+    lines = lines,
+    height = lines and mdw.barHeightForLines(lines) or opts.height or cfg.barHeight,
     visible = opts.visible ~= false,
     css = opts.css,
     reflow = opts.reflow,
@@ -2234,6 +2299,10 @@ function mdw.teardown()
   -- live state - consumers recreate them from onReady on the next setup.
   mdw.bars = {}
   mdw.barOrder = {}
+  -- So did the header status labels. Dropped so a status declared in the gap
+  -- before the next setup is only stored, never echoed into a dead label; the
+  -- declaration itself stays for the rebuilt header to paint.
+  mdw.headerStatusLabels = nil
 
   -- Clear the LEGACY userWidgets array: its registrations are anonymous, so
   -- re-running scripts would append duplicates if we kept them. mdw.onReady is
@@ -2300,13 +2369,14 @@ end
 
 --- Remove everything one consumer registration created, by its ownership
 -- stamp (see runReadyCallbacks): widgets and stacks, chrome bars, raw
--- tracked elements, event handlers, the shared prompt-bar declarations, and
--- the onReady/onTeardown registrations themselves. Everything here is
--- idempotent and guarded, because well-behaved games (the reference
--- consumer) also clean up after themselves in their own uninstall handler -
--- running second must be a no-op, not an error. Limitation: only creations
--- made INSIDE the owner's onReady callback carry the stamp; anything a game
--- creates lazily (e.g. from a GMCP handler) is its own to remove.
+-- tracked elements, event handlers, the shared prompt-bar declarations, the
+-- header status, and the onReady/onTeardown registrations themselves.
+-- Everything here is idempotent and guarded, because well-behaved games (the
+-- reference consumer) also clean up after themselves in their own uninstall
+-- handler - running second must be a no-op, not an error. Limitation: only
+-- creations made INSIDE the owner's onReady callback carry the stamp;
+-- anything a game creates lazily (e.g. from a GMCP handler) is its own to
+-- remove.
 function mdw.cleanupGame(owner)
   mdw.debugEcho("cleanupGame: reaping everything owned by %s", tostring(owner))
   if not owner then return end
@@ -2359,6 +2429,9 @@ function mdw.cleanupGame(owner)
     local menu = mdw.gameHeaderMenus[i]
     if menu.owner == owner then mdw.removeHeaderMenu(menu.id) end
   end
+  -- The header status, if this owner declared it (stamped in
+  -- mdw.setHeaderStatus). The text goes; the labels are MDW's and stay.
+  if mdw.headerStatus and mdw.headerStatus.owner == owner then mdw.setHeaderStatus(nil) end
   -- Shared prompt-bar surfaces, only if this owner declared them
   if mdw.promptGaugeOwner == owner then mdw.setPromptGauges(nil) end
   if mdw.promptBarMenuOwner == owner then mdw.setPromptBarMenu(nil) end
@@ -2572,7 +2645,10 @@ function mdw.onWindowResize()
     mdw.rightSplitter:resize(nil, sidebarHeight)
   end
 
-  -- Header spans full width, no resize needed
+  -- The header spans the full width and needs no resize of its own. A game's
+  -- status in it does: its labels reach the right edge, and whether the text
+  -- still fits beside the buttons depends on the width.
+  if mdw.layoutHeaderStatus then mdw.layoutHeaderStatus() end
 
   -- Update prompt bar position and width
   mdw.updatePromptBar()

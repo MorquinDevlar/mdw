@@ -115,6 +115,11 @@ framework side of that bargain, all deliberate:
   prompt separator's position atop the whole bottom stack; the prompt
   splitter drag math subtracts `barsHeight("bottom")` back out. Bars are
   live state (wiped on teardown, recreated from onReady), never persisted.
+  A bar created with `lines` has a DERIVED height (`barHeightForLines`),
+  refitted at the top of every `layoutBars`, which re-applies the borders
+  when a shown bar's height changed: the font family changes live and every
+  route that changes it ends in `layoutBars`, while a pixel `height` is set
+  once and never revisited.
 
 ## Menus are a thin layer over set-semantics functions
 
@@ -135,25 +140,65 @@ cannot drag a float back into a dock.
 The gear dropdown takes rows from consumers on the same terms:
 `mdw.addMenuItem`/`mdw.removeMenuItem` and `cleanupGame`'s owner reap are the
 whole of what writes `mdw.gameMenu`; `rebuildAdminMenu` and `mdw.menuItems`
-only read it. Game rows LEAD and MDW's own two follow under a
-divider - Uninstall must not move down under a pointer that knows where it is.
-A row's `label` and `checked` may be getters, which is what makes live state
-free: the gear rebuilds on open, so they are read then. Rows carry
+never write it. MDW's four submenu rows lead, game rows follow under a divider,
+and Rebuild UI and Uninstall come last under another - Uninstall must not move
+down under a pointer that knows where it is. A row's `label` and `checked` may
+be getters, which is how a row shows live state without a repaint: the gear
+rebuilds on open, so they are read then. Rows carry
 `mdw._currentOwner` and are reaped by `cleanupGame`, like everything else made
 inside an onReady callback.
 
+The gear's Sidebars, Widgets, Font Size and Theme rows open MDW's own menus as
+flyouts: registry entries with `parent = "admin"` and the `rowText` of the
+row that opens them, and no header button. Only the generic machinery uses
+`parent`. `showMenu` on a flyout opens a closed parent first (closing
+every other top-level menu, as the gear's own click does) and closes sibling
+flyouts; `hideMenu` on a parent hides its flyouts first, each through
+`hideMenu`, so the Theme flyout's `onHide` (the hover preview) runs whichever
+route closed it; `toggleMenu` closes everything that is neither the key nor
+its parent. A flyout is built at `flyoutAnchor` and moved as one card by
+`placeFlyout` on every show, clamped onto the window, so a builder only has to
+lay its rows out from its own corner. The gear stays on screen behind a
+flyout, so a theme preview or the Font Size flyout's Top Menu row changes it
+while it shows: `updateAllMenuStyles` restyles and re-lays the open gear IN
+PLACE (`restyleAdminMenu`) and moves the open flyout to its new edge. Never
+rebuild the gear while it is open: a submenu row's click runs inside that
+row's own label, which a rebuild would delete (Mudlet frees it with
+`deleteLater`), and the hover preview restyles on every enter. `applyZOrder`
+raises flyouts after the top-level menus, so a flyout a small window pushed
+over its parent is drawn on top.
+
 A consumer's own header dropdown (`mdw.addHeaderMenu`) works the same way one
 level up: the declaration IS its `mdw.menuDefs` entry, so exclusivity,
-click-away, z-order, restyle and teardown come free, and its rows are built per
+click-away, z-order, restyle and teardown come with it, and its rows are built per
 open like the gear's. Two things are load-order traps. `mdw.gameHeaderMenus`
 survives a script re-run and `mdw.menuDefs` does NOT (it is a literal rebuilt
 with MDW's own entries), so `createHeaderMenus` calls
 `mdw.syncGameHeaderMenus()` first - the one place that runs after both this
 file and every onReady. And that sync re-mints each `rebuild`/`destroy`
 closure, so a declaration that survived an MDW update is rendered by the new
-build's code, never by closures the old one left on it. Game menus append
-AFTER MDW's own buttons (the mirror of the gear, where game rows lead) for the
-same reason: no button the player has learned the position of moves.
+build's code, never by closures the old one left on it. Game menus are the
+only header buttons after the gear, in declaration order, so the gear never
+moves when a package adds one.
+
+The header status (`mdw.setHeaderStatus`) is a declaration on the same terms:
+`mdw.headerStatus` survives teardown and a script re-run, is stamped with its
+owner and cleared by `cleanupGame`. Its three labels (left, centre, right)
+are MDW chrome, built by `createHeader` and never owned by a game.
+`mdw.layoutHeaderStatus` is the one place that places them, and
+`layoutHeaderButtons`, the window resize and `applyThemeStyles` all end in it,
+so a new route that moves a header button must end in `layoutHeaderButtons`
+too. The button end is worked out from the registry (counting game menus
+`syncGameHeaderMenus` has not re-attached yet), not read off the buttons,
+because a consumer declares its status from onReady, before a setup has built
+any. `headerStatusColumns()` and the fit check share one count, which keeps
+room for three gaps (after the buttons and on both sides of the centre), so a
+declaration a consumer fitted by it is never hidden; the parts are shed
+centre, then left, then right. No label is sized to the ESTIMATED text width,
+because Qt draws at its own: the left and right labels span the whole open
+stretch and their style sheets align the text, and the centre label is laid
+out symmetric around the point its text's middle belongs at, as wide as it
+can be without covering a button, with the text centred in it.
 
 ## Mudlet/Geyser quirks this codebase encodes
 
@@ -216,9 +261,10 @@ and history survival together.
 Geyser elements go through `trackElement`/`deleteElement` (Mudlet never cleans
 up package UI); event handlers through `registerHandler`/`killAllHandlers`.
 Menus own their untracked on-demand labels via the `mdw.menuDefs` registry -
-adding a menu is one registry entry plus one flag in `mdw.menus`, and every
-generic operation (toggle exclusivity, z-order, teardown, theme restyle) walks
-the registry.
+adding a menu is one registry entry plus one flag in `mdw.menus` (a flyout of
+the gear is an entry with `parent` and `rowText`, and the gear builds its row
+from that), and every generic operation (toggle exclusivity, z-order,
+teardown, theme restyle) walks the registry.
 
 ## Verification (all three before calling work done)
 

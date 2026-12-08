@@ -10,7 +10,31 @@ verbatim as the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- `mdw.setHeaderStatus({ left, center, right })` puts a game's own text in
+  the header bar: `left` after the last menu button, `center` on the middle
+  of the window, `right` flush right. Each part is one line of decho text,
+  and `nil` clears them. MDW hides a part that does not fit, the centre
+  first, then the left, then the right, and never lets the text reach a
+  button. `mdw.headerStatusColumns()` gives the columns open for the text,
+  so a game can drop pieces of its own before MDW hides a whole part. New
+  `headerStatusGap` (default 16 px) is the least space around each part.
+- `mdw.createBar` takes `lines = n` for a bar that is n rows of the content
+  font tall and follows a font change. `mdw.barHeightForLines(n)` gives that
+  height, and new `barTextPadding` (default 3 px) is the space above and
+  below the rows.
+
 ### Changed
+- Sidebars, Widgets, Font Size and Theme are rows in the gear's dropdown
+  and no longer buttons in the header bar. A click on one opens its menu
+  beside the dropdown, level with its row, and the dropdown stays open. The
+  header bar is now the gear, then a game's own menus, then the status text.
+- `mdw.showMenu` and `mdw.toggleMenu` with `"sidebars"`, `"widgets"`,
+  `"layout"` or `"theme"` open the gear's dropdown with that menu beside it.
+  `mdw.hideMenu` with one of them closes that menu and leaves the dropdown
+  open.
+- The first click on Uninstall also closes a menu open beside the dropdown.
+- The gear's tooltip reads "Settings".
 - Group tabs no longer touch the widget docked above them: they sit
   `groupTabTopInset` (new, default 3 px) lower in the tab bar and are that
   much shorter, so a strip of the bar shows above them. The bar's height and

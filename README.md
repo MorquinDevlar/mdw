@@ -16,7 +16,7 @@ MDW gives your [Mudlet](https://www.mudlet.org/) profile a custom sidebar UI. Cr
 - **Prompt Bar**: Display your MUD prompt with colors at the bottom of the screen
 - **Input Bar**: Opt-in for game packages - Mudlet's own input line, moved out of its footer row into a strip under the prompt bar (needs a Mudlet that can place its input line)
 - **Themes**: Choose from multiple color themes (gold, fantasy, emerald, sapphire, ruby, slate, violet, copper) with live preview
-- **Header Menus**: Dropdown menus for sidebars, widgets, font size, and themes, plus a gear menu to rebuild the UI or cleanly uninstall
+- **Header Menus**: A gear menu whose Sidebars, Widgets, Font Size and Theme rows open those menus beside it, and whose last rows rebuild the UI or cleanly uninstall
 - **Layout Persistence**: Widget positions, sizes, dock state, and visibility saved automatically
 - **Overflow Modes**: Wrap, ellipsis (truncate with "..."), or hidden text clipping
 - **Resizable**: Drag dock edges, widget borders, and between-widget splitters to resize
@@ -27,7 +27,7 @@ MDW gives your [Mudlet](https://www.mudlet.org/) profile a custom sidebar UI. Cr
 
 ```
 +----------------+------------------------+------------------+
-| Header Bar (Gear) (Sidebars | Widgets | Font Size | Theme) |
+| Header Bar (Gear) (game menus) (game status text)          |
 +----------------+------------------------+------------------+
 |                |                        |                  |
 |   Left Dock    |    Main Display        |   Right Dock     |
@@ -47,7 +47,7 @@ MDW gives your [Mudlet](https://www.mudlet.org/) profile a custom sidebar UI. Cr
 +----------------+------------------------+------------------+
 ```
 
-- **Header bar** spans the full window width with a gear icon (far left) followed by the Sidebars, Widgets, Font Size, and Theme dropdown menus; the gear's Admin menu can rebuild the UI (`mdw.rebuild()`) or fully uninstall MDW - registered game packages included - and reset everything it changed (`mdw.uninstall()`)
+- **Header bar** spans the full window width with a gear icon (far left), then any dropdown menus a game package adds and the game's status text, if it declares one. The gear's dropdown opens the Sidebars, Widgets, Font Size and Theme menus as flyouts beside it, and its last two rows rebuild the UI (`mdw.rebuild()`) or fully uninstall MDW - registered game packages included - and reset everything it changed (`mdw.uninstall()`)
 - **Left and right docks** hold widgets stacked vertically or side-by-side; drag dock edges to resize
 - **Main display** is the standard Mudlet output area
 - **Prompt bar** sits between the docks at the bottom, showing your MUD prompt with colors
@@ -332,9 +332,11 @@ ones above.
 
 ### Rows in the Gear Menu
 
-The gear dropdown holds MDW's own two rows (Rebuild UI, Uninstall). Your
-package can put its own above them - a diagnostics panel, a mode switch,
-anything that belongs to the UI rather than to one widget:
+The gear dropdown holds MDW's own rows: Sidebars, Widgets, Font Size and
+Theme at the top, each opening its menu beside the dropdown, and Rebuild UI
+and Uninstall at the bottom. Your package can put its own between them - a
+diagnostics panel, a mode switch, anything that belongs to the UI rather than
+to one widget:
 
 ```lua
 mdw.addMenuItem({
@@ -355,15 +357,15 @@ menu is rebuilt every time it opens, so a getter is read then - which is how
 the row above shows a live tick without your package repainting anything. A
 `checked` of `nil` draws no checkbox; `false` draws an empty one.
 
-Your rows come first and MDW's two stay at the bottom, under a divider:
-Uninstall must not move down under the pointer of someone who has opened that
-menu a hundred times.
+Your rows come after the four submenu rows, with a divider on each side, and
+MDW's last two stay at the bottom: Uninstall must not move down under the
+pointer of someone who has opened that menu a hundred times.
 
 ### Your Own Menu in the Header Bar
 
 When the choices are a set rather than a single action - combat modes, map
-layers, channel filters - give them a dropdown of their own next to Font Size
-and Theme instead of stacking rows in the gear:
+layers, channel filters - give them a dropdown of their own in the header,
+after the gear, instead of stacking rows in the gear:
 
 ```lua
 mdw.addHeaderMenu({
@@ -432,9 +434,71 @@ replaces its menu in place, the declaration is stamped with your package and
 reaped with it, and it survives an MDW update without your scripts re-running.
 `mdw.removeHeaderMenu(id)` withdraws one by hand.
 
-Your menus come after MDW's own, the mirror of the gear where your rows lead.
-Same reason both ways round: nothing whose position the player has learned
-moves when a package adds a menu.
+Your menus come after the gear, in the order you declare them, so the gear
+stays where the player has learned it is when a package adds a menu.
+
+### Your Status in the Header Bar
+
+The header's open stretch after the last menu button can carry one line of
+your own text in up to three parts: a left part straight after the buttons, a
+centre part on the middle of the window, and a right part flush with the
+window's right edge. It suits a short status the player glances at - who they
+are playing, a session clock, versions - without giving up a row of the main
+window to a [chrome bar](#chrome-bars):
+
+```lua
+mdw.setHeaderStatus({
+  center = "<196,163,90>Playing as: <153,153,153>" .. name,
+  right = "<153,153,153>Connection time: " .. clock,
+})
+```
+
+Each part is one line of `decho` text in the header's own font and size, and
+`nil` or `""` leaves that part empty; `mdw.setHeaderStatus(nil)` (or `{}`)
+clears all three. Keep it ASCII: widths are measured one column per byte of
+the text without its colour tags. Spaces are painted as typed, so a run of
+them is a gap of that many columns (a label renders HTML, which would
+otherwise fold it into one). A click on the text closes an open menu, as a
+click on the bar does.
+
+MDW owns where the text sits. It follows every route that moves a button (a
+menu font change, a game menu added, removed or retitled) and a window resize,
+and it never lets the text reach a button. The centre part is centred on the
+window's width, the middle of the whole header row rather than of the open
+stretch. Where that would bring it closer than `mdw.config.headerStatusGap`
+to what stands on its left (the buttons, or the left part's text) or to the
+right part's text, it slides aside just far enough to keep that gap on both
+sides. When the parts do not fit together, MDW hides whole parts in a fixed
+order: the centre part first, then the left, then the right, and it never
+shows a part while one later in that order is hidden.
+
+To shed pieces yourself instead of losing a whole part, call
+`mdw.headerStatusColumns()` and declare the richest text that fits. It gives
+the columns open for all the parts together, at the menu font, with room kept
+for three gaps (one after the buttons and one on each side of the centre
+part), and 0 while the header is not built. A status whose parts together
+are no longer than that count is always shown whole, whichever parts it has:
+
+```lua
+local cols = mdw.headerStatusColumns()
+local who, full = "Playing as: " .. name, "Connection time: " .. clock
+mdw.setHeaderStatus({
+  center = (#who + #full <= cols) and who or nil,
+  right = (#full <= cols) and full or clock,
+})
+```
+
+Call it as often as the text changes; a clock declared once a second is what
+it is built for. A call that changes nothing reaches no label, and a new text
+is only re-echoed. The left and right parts move only when the buttons, the
+menu font or the window width do; the centre part moves with those too, and
+when it has slid aside and the text it keeps its gap from changes length.
+Declare it from `onReady` and it carries your package's stamp, which it keeps
+when your timer or GMCP handler re-declares it later; your package's
+uninstall clears it. The declaration also survives an MDW update or rebuild,
+so the rebuilt header shows your last text before your next call. Re-declare
+after a header-layout change you care about (your own menu retitled, say) if
+you pick the text with `headerStatusColumns()`.
 
 ### Context Menus for Your Widget Content
 
@@ -715,6 +779,7 @@ mdw.onReady["MyGame"] = function()
     console = true,          -- a MiniConsole to render into
     reflow = renderMyStatus,  -- repaint; called on every layout pass
     -- height = 24,          -- default mdw.config.barHeight
+    -- lines = 2,            -- or size it to rows of text (see below)
     -- css = "...",          -- custom background; omit for the theme's
   })
 end
@@ -733,7 +798,22 @@ resizes it and leaves its content alone.
 A bar's console is seated so its text sits vertically centered in the strip
 (a MiniConsole paints from its top edge, so it would otherwise hug the top),
 with the remaining space below still usable by a bar that renders more than
-one line. `mdw.removeBar(name)` destroys a bar; `mdw.setBarVisible(name,
+one line.
+
+For a bar that shows a set number of text rows, pass `lines` instead of a
+`height`. The bar is then that many line boxes of the content font tall,
+plus `mdw.config.barTextPadding` above and below (`mdw.barHeightForLines(n)`
+gives the figure), and its console is seated on the whole block, so a
+two-line bar shows both rows centered in the strip. A pixel height can do
+neither, and it stays put when the font changes. A bar sized in lines is
+refitted on every layout pass, so it follows a font family changed while the
+UI is up; the content font size only changes in a setup, which builds every
+bar anew at the new size. Write the rows with `\n` between them and keep each
+one shorter than the console's wrap width: a MiniConsole shows only its last
+lines, so a row that wrapped would push the first one out of sight.
+
+A bar created with `visible = false` is first painted when it is shown.
+`mdw.removeBar(name)` destroys a bar; `mdw.setBarVisible(name,
 false)` hides it and returns its strip to the main console. Going through MDW here
 is not optional politeness: Mudlet's `setBorder*` is global state that MDW
 re-applies on every reconnect, so border space reserved behind its back
@@ -767,10 +847,10 @@ mdw.gameConfig.inputBarPaddingLeft = 10
 
 - **It needs a Mudlet that can place its input line**
   (`setMainCommandLineGeometry` and `Geyser.MainCommandLine`). On any other
-  the bar is inert: nothing is built, no border counts it, and the Sidebars
-  menu does not offer it. `mdw.inputBarSupported()` says which you have.
-- **The player turns it on and off** from the Sidebars menu's **Input Bar**
-  row (persisted in the layout like the prompt bar's). From a script:
+  the bar is inert: nothing is built, no border counts it, and the gear's
+  Sidebars menu does not offer it. `mdw.inputBarSupported()` says which you have.
+- **The player turns it on and off** from the **Input Bar** row of the gear's
+  Sidebars menu (persisted in the layout like the prompt bar's). From a script:
   `mdw.setInputBarVisible(on)` returns `ok, code` - `"ok"`, `"already"`,
   `"unsupported"` (this Mudlet cannot place the line) or `"disabled"` (no
   game asked for the bar, or the UI was built before one did -
@@ -991,6 +1071,7 @@ echoing anything themselves, so your package owns every word the player sees.
 | `mdw.describeLayout()` | The whole layout as plain data: sidebars, prompt bar, input bar (`available`, `visible`, `height`), theme, fonts, both docks' rows and occupants, floating groups, and hidden widgets with a reason (`closed`, `group_hidden`, `sidebar_hidden`) |
 | `mdw.addMenuItem(spec)` / `mdw.removeMenuItem(id)` | Rows your package contributes to the gear dropdown (`"ok"`, `"replaced"`, `"unknown_item"`, `"invalid"`). `mdw.menuItems()` lists them as `{ id, label, checked, owner }`, getters resolved |
 | `mdw.addHeaderMenu(spec)` / `mdw.removeHeaderMenu(id)` | A dropdown of your own in the header bar (`"ok"`, `"replaced"`, `"unknown_menu"`, `"invalid"`). `mdw.headerMenus()` lists them as `{ id, title, owner }` |
+| `mdw.setHeaderStatus(spec)` / `mdw.headerStatusColumns()` | One line of your own text in the header after the menu buttons, `{ left, center, right }` as `decho` strings, `nil` clears (`"ok"`, `"invalid"`; see [Your Status in the Header Bar](#your-status-in-the-header-bar)). `headerStatusColumns()` is the columns open for all its parts together at the menu font, 0 with no header |
 | `mdw.resetLayout(opts)` | Delete the saved layout, restore `mdw.layoutDefaults`, and rebuild. `opts.keepGameSettings` (default true) preserves `mdw.gameSettings` |
 
 ```lua
@@ -1006,6 +1087,15 @@ if not ok and code == "sidebar_hidden" then
   echo("The " .. detail .. " sidebar is off.\n")
 end
 ```
+
+A script opens and closes MDW's own menus with `mdw.toggleMenu(key)`,
+`mdw.showMenu(key)` and `mdw.hideMenu(key)`, where `key` is `"admin"` (the
+gear) or one of its flyouts, `"sidebars"`, `"widgets"`, `"layout"` (Font
+Size) or `"theme"`, and closes every menu with `mdw.closeAllMenus()`. They
+return nothing. `toggleMenu` behaves like a click: opening a menu closes
+every other one except the gear behind a flyout, and closing a flyout leaves
+the gear open. `showMenu` on a flyout opens the gear with it and closes any
+other flyout, and `hideMenu` on the gear closes its flyout too.
 
 ## Documentation
 
@@ -1024,7 +1114,7 @@ For detailed API reference and guides, see the **[wiki](https://github.com/Morqu
 | **[Prompt Bar](https://github.com/MorquinDevlar/mdw/wiki/Prompt-Bar)** | Prompt bar API, multi-line prompts, the gauge row, and the settings button |
 | **[GMCP Integration](https://github.com/MorquinDevlar/mdw/wiki/GMCP-Integration)** | Communication channels, character vitals, and integration tips |
 | **[Configuration](https://github.com/MorquinDevlar/mdw/wiki/Configuration)** | All configuration options and customization |
-| **[Header Menus](https://github.com/MorquinDevlar/mdw/wiki/Header-Menus)** | Admin, Sidebars, Widgets, Font Size, and Theme dropdown menus |
+| **[Header Menus](https://github.com/MorquinDevlar/mdw/wiki/Header-Menus)** | The gear menu and its Sidebars, Widgets, Font Size, and Theme flyouts |
 | **[Layout Persistence](https://github.com/MorquinDevlar/mdw/wiki/Layout-Persistence)** | What's saved (including game settings), when it saves, and the Layout API |
 | **[Scripted Control](https://github.com/MorquinDevlar/mdw/wiki/Scripted-Control)** | Driving the layout by name: show/hide/dock/group, sizes, fonts, describe and reset |
 | **[Debugging](https://github.com/MorquinDevlar/mdw/wiki/Debugging)** | Debug mode, diagnostic tools, and rebuilding |
