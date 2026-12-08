@@ -296,12 +296,19 @@ function mdw.resizeTabbedWidgetContent(tabbedWidget, targetWidth, targetHeight)
   end
 
   tabbedWidget._wrapWidth = wrapWidth
-  -- Reflow replays every tab's echo buffer - too heavy for per-mouse-move
-  -- resizes, whose release handlers reflow once at the final size instead.
-  -- liveReflow widgets opt out of the deferral (see resizeWidgetContent).
-  if overflow ~= "hidden" and tabbedWidget.reflow
-      and (tabbedWidget.liveReflow or not mdw.liveResizeActive()) then
-    tabbedWidget:reflow()
+  -- Reflow replays every tab's echo buffer - too much per mouse move with a
+  -- dozen tabs. During a live drag the class reflow replays only the tab on
+  -- screen (one console, at most maxEchoBuffer entries), so the visible text
+  -- tracks the edge; the hidden tabs catch up in the release handler's reflow
+  -- at the final size. An instance reflow still waits for the release, unless
+  -- liveReflow says it is cheap (see resizeWidgetContent).
+  if overflow ~= "hidden" and tabbedWidget.reflow then
+    if tabbedWidget.liveReflow or not mdw.liveResizeActive() then
+      tabbedWidget:reflow()
+    elseif tabbedWidget.reflow == mdw.TabbedWidget.reflow then
+      local active = tabbedWidget.tabObjects[tabbedWidget.activeTabIndex or 1]
+      if active then mdw.channelReflow(tabbedWidget, active, active.console) end
+    end
   end
 
   -- Position bottom resize handle at widget bottom (hidden when headless)

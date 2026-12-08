@@ -1193,20 +1193,27 @@ fire("MDW_PromptSeparator", "move", { globalY = 800 - 30 })
 fire("MDW_PromptSeparator", "release", {})
 check(mdw.config.promptBarHeight == promptH + 30, "prompt bar height tracks separator drag exactly")
 
--- 7f. liveReflow: default widgets defer their reflow to the drag release; a
--- widget whose reflow is a cheap repaint-from-state (the consumer
--- renderer-as-reflow pattern) opts in and re-renders on every move. Affects
--- is the one demo widget still docked left here (Items re-floats when
--- menu-revealed, see 7b/8).
+-- 7f. Live reflow: the class echo-buffer replay runs on every move (one
+-- console, bounded by maxEchoBuffer), so buffered text tracks the drag; an
+-- instance reflow MDW cannot size waits for the release unless liveReflow
+-- says it is a cheap repaint-from-state (the consumer renderer-as-reflow
+-- pattern). Affects is the one demo widget still docked left here (Items
+-- re-floats when menu-revealed, see 7b/8).
 local affectsW = mdw.widgets["Affects"]
-affectsW:echo("deferral probe\n")
+affectsW:echo("live probe\n")
 local affectsClears = affectsW.content._clears or 0
 fire("MDW_LeftSplitter", "click", { globalX = mdw.config.leftDockWidth, globalY = 400 })
 fire("MDW_LeftSplitter", "move", { globalX = mdw.config.leftDockWidth + 15, globalY = 400 })
-check((affectsW.content._clears or 0) == affectsClears,
-  "default widget defers its reflow while the drag is live")
+check((affectsW.content._clears or 0) > affectsClears,
+  "a buffered widget replays its text while the drag is live")
 fire("MDW_LeftSplitter", "release", {})
-check((affectsW.content._clears or 0) > affectsClears, "deferred reflow runs on the release")
+local deferredRenders = 0
+affectsW.reflow = function() deferredRenders = deferredRenders + 1 end
+fire("MDW_LeftSplitter", "click", { globalX = mdw.config.leftDockWidth, globalY = 400 })
+fire("MDW_LeftSplitter", "move", { globalX = mdw.config.leftDockWidth - 15, globalY = 400 })
+check(deferredRenders == 0, "an instance reflow without liveReflow waits for the release")
+fire("MDW_LeftSplitter", "release", {})
+check(deferredRenders > 0, "and runs on the release")
 local liveRenders = 0
 affectsW.reflow = function() liveRenders = liveRenders + 1 end
 affectsW.liveReflow = true
@@ -1216,6 +1223,24 @@ check(liveRenders > 0, "liveReflow widget re-renders during the live drag")
 fire("MDW_LeftSplitter", "release", {})
 affectsW.reflow = nil -- back to the class reflow
 affectsW.liveReflow = false
+
+-- A TabbedWidget replays only the tab on screen during a live drag - every
+-- tab per move is a dozen buffers - and the release reflows them all.
+do
+  local tw = mdw.TabbedWidget.get("Comm")
+  tw:selectTab("Tell")
+  tw:cechoTo("Tell", "live tell\n")
+  tw:cechoTo("All", "live all\n")
+  local shown, hidden = tw.tabsByName["Tell"].console, tw.tabsByName["All"].console
+  local shownClears, hiddenClears = shown._clears or 0, hidden._clears or 0
+  mdw.resizeDrag.active = true
+  mdw.resizeWidgetContent(tw, tw.container:get_width() - 10, tw.container:get_height())
+  mdw.resizeDrag.active = false
+  check((shown._clears or 0) > shownClears, "a live drag replays the visible channel tab")
+  check((hidden._clears or 0) == hiddenClears, "but leaves the hidden tabs for the release")
+  mdw.resizeWidgetContent(tw)
+  check((hidden._clears or 0) > hiddenClears, "the release-time reflow replays the hidden tabs")
+end
 
 -- The separator tracks the prompt bar's span through a sidebar toggle (1d
 -- checks the build-time geometry), and stays above the bar's own chrome so

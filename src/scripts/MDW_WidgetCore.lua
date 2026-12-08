@@ -242,12 +242,15 @@ function mdw.resizeWidgetContent(widget, targetWidth, targetHeight)
     widget.content:setWrap(mdw.NO_WRAP)
   end
   widget._wrapWidth = wrapWidth
-  -- Reflow replays the echo buffer - too heavy for the per-mouse-move resizes,
-  -- whose release handlers reflow once at the final size instead. liveReflow
-  -- widgets opt out of the deferral: their reflow is a cheap repaint-from-state
-  -- (width-aware renderers need it per-move to track the drag).
+  -- During a live drag only reflows that are bounded run per mouse move: a
+  -- liveReflow widget's (a cheap repaint-from-state), and the class echo-buffer
+  -- replay, which is one console of at most maxEchoBuffer entries - so buffered
+  -- text tracks the edge like a rendered panel does. An instance reflow MDW
+  -- knows nothing about may be anything, so it still waits for the release
+  -- handler's reflow at the final size.
   if overflow ~= "hidden" and widget.reflow
-      and (widget.liveReflow or not mdw.liveResizeActive()) then
+      and (widget.liveReflow or not mdw.liveResizeActive()
+        or widget.reflow == mdw.Widget.reflow) then
     widget:reflow()
   end
 

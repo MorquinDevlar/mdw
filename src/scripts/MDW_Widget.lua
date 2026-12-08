@@ -51,10 +51,10 @@ mdw.Widget.defaults = {
   overflow = "wrap", -- "wrap", "ellipsis", or "hidden"
   fill = false,    -- Whether widget fills remaining dock column height
   fontAdjust = 0,  -- Offset from contentFontSize for this widget
-  liveReflow = false, -- Run reflow on every move of a live drag. Only for
-                   -- widgets whose reflow is a cheap repaint-from-state
-                   -- (e.g. a consumer-bound renderer); echo-buffer replays
-                   -- are too heavy per-move and should keep the default.
+  liveReflow = false, -- Run an INSTANCE reflow on every move of a live drag.
+                   -- Only for a cheap repaint-from-state (e.g. a
+                   -- consumer-bound renderer). The class echo-buffer replay
+                   -- needs no flag: MDW runs it live for the visible console.
 }
 
 ---------------------------------------------------------------------------

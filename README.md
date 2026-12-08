@@ -725,8 +725,8 @@ window resize, sidebar toggle, splitter drag, font-family change - and once
 as the bar is created, so the callback is the only place that has to paint
 it. This is the bar's half of `Widget:reflow`: MDW replays a widget's echo
 buffer for it, but a bar has no buffer, so the owner supplies the repaint. It
-runs on every mouse move of a live drag, unlike a widget's deferred reflow,
-so it must be a cheap repaint from state - clear the console and redraw, no
+runs on every mouse move of a live drag, unlike a widget's own instance
+`reflow` (which waits for the release unless `liveReflow` is set), so it must be a cheap repaint from state - clear the console and redraw, no
 buffering and no `send`. A bar without a `reflow` behaves as before: MDW
 resizes it and leaves its content alone.
 

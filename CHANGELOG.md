@@ -15,6 +15,11 @@ verbatim as the GitHub release notes.
   `groupTabTopInset` (new, default 3 px) lower in the tab bar and are that
   much shorter, so a strip of the bar shows above them. The bar's height and
   every widget's content area are unchanged; `0` restores the old look.
+- Buffered text now reflows while a resize is dragged, not only when it is
+  released: a widget's echo buffer, and a TabbedWidget's visible tab, are
+  replayed at the new width on every mouse move. A TabbedWidget's hidden
+  tabs, and an instance `reflow` without `liveReflow`, still wait for the
+  release.
 
 ## 0.10.0 - 2026-12-07
 
